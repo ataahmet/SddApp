@@ -24,8 +24,9 @@ Your own output is saved by the script to `<spec-dir>/critique/round-N-refine.md
 
 ## To do (IN ORDER)
 
-1. Read the report, then read the spec. CLAUDE.md is already loaded — follow it, reference its
-   rules by section number, do not re-read the file.
+1. Read the report, then read the spec. CLAUDE.md is already loaded. Before judging the spec,
+   read every file under `.claude/rules/` with Read. Cite a rule as `<file>` › `<heading>`; rule
+   files have no section numbers.
 2. Sort every item into one of three buckets **before** editing anything:
    - **applicable** — the fix lives in the spec body and you are allowed to make it;
    - **user-owned** — the fix can only live in an `- **Answer:**` line, in the front matter, or

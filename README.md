@@ -27,7 +27,9 @@ their own and nothing is written outside the project. Agent commands refuse to r
 [full guide](kit/sdd-usage.md#7-your-deny-list--setup-user).
 
 Each project gets its own copy (`scripts/sdd`, `CLAUDE.md`, `.claude/`, `.github/agents/`,
-`specs/templates/`). Update a project with `./scripts/sdd self-update`. Full guide:
+`specs/templates/`). Project rules and skills under `.claude/rules/` and `.claude/skills/` are
+owned by each project and are not part of the kit. Update a project with
+`./scripts/sdd self-update`. Full guide:
 [kit/sdd-usage.md](kit/sdd-usage.md) (installed into projects as `SDD-README.md`).
 Maintainers: [RELEASING.md](RELEASING.md).
 

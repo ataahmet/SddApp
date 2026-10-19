@@ -69,10 +69,11 @@ curl -fsSL https://raw.githubusercontent.com/ataahmet/SddApp/main/install.sh | b
 ```
 
 `--force` also replaces `.claude/settings.json` and `.claude/agents/*.md` — together with
-`CLAUDE.md` these are the three things you are expected to customise
-(see [6. Adapt CLAUDE.md to your project](#6-adapt-claudemd-to-your-project)). Agent files of your
-own in `.claude/agents/` that the kit does not ship are never touched. The installer also refuses to
-run outside a git repository and in your home directory, so a stray `curl | bash` cannot scatter
+`CLAUDE.md` these are the three shipped files you are expected to customise
+(see [6. Adapt the project rules](#6-adapt-the-project-rules)). Project-owned files under
+`.claude/rules/` and `.claude/skills/` are not shipped and are not replaced. Agent files of your
+own in `.claude/agents/` that the kit does not ship are never touched. The installer also refuses
+to run outside a git repository and in your home directory, so a stray `curl | bash` cannot scatter
 these files there.
 
 Check the result. The project must be a git repository (`sdd start` creates a branch in it):
@@ -149,25 +150,38 @@ SDD_AGENT=copilot ./scripts/sdd verify <spec>
 ./scripts/sdd verify <spec>                     # SDD_AGENT=auto
 ```
 
-### 6. Adapt CLAUDE.md to your project
+### 6. Adapt the project rules
 
-**Do this before the first spec.** The `CLAUDE.md` in the payload ships its three project
-sections empty. Every agent in the flow reads that file and enforces it — `sdd-verify` and
-`sdd-critique` FAIL a spec that contradicts it, and `sdd-implement` writes code to match it — so
-these sections must state your project's rules before the gates can judge anything.
+**Do this before the first spec.** Every agent reads `CLAUDE.md`; the spec-phase agents also read
+every file under `.claude/rules/`. They enforce the project rules: `sdd-verify` and `sdd-critique`
+FAIL a spec that contradicts them, and `sdd-implement` writes code to match them.
 
-Fill in these sections for your project:
+Keep `CLAUDE.md` short: use it for spec-driven instructions and a pointer to `.claude/rules/`.
+Put project-wide rules in `.claude/rules/` and rules for a bounded set of files in a rule file
+with a `paths` frontmatter field. Procedures belong in skills under `.claude/skills/`.
 
-| Section | What belongs there |
-|---------|--------------------|
-| Architecture & Data Flow | Your layer names and the dependency direction between them |
-| Technology | Language and JVM target, SDK levels, DI, async, network, UI, storage, logging — what the project actually uses |
-| Dependency Injection | Your DI framework, the lifetime each kind of dependency gets, and the forbidden cases |
+| Mechanism | When it loads |
+|-----------|--------------|
+| `CLAUDE.md` and `.claude/rules/*.md` without `paths` | Always, at launch |
+| `.claude/rules/*.md` with `paths` | When a matching file is read, written or edited |
+| A nested `CLAUDE.md` | When working with files in its directory tree |
+| `.claude/skills/<name>/SKILL.md` | When the request matches its description, or when invoked as `/<name>` |
 
-Two rules of thumb: keep it short, because the longer `CLAUDE.md` gets the less reliably agents
-follow it; and write rules as decisions rather than descriptions ("DI: Hilt, Koin forbidden", not
-"we mostly use Hilt"). The agent definitions under `.claude/agents/` are stack-independent and
-usually need no change; if you do edit one, run `./scripts/sdd sync-agents` afterwards.
+Spec-phase agents (`sdd-align`, `sdd-critique`, `sdd-refine` and `sdd-verify`) read every rule
+file so they can judge a spec against all project rules. Code agents (`sdd-implement` and
+`kotlin-ktlint`) receive always rules at launch and conditional rules when they access matching
+files.
+
+Place rules according to their scope:
+
+1. A rule marked non-negotiable or FORBIDDEN must be always loaded; do not give it `paths`.
+2. Rules applying across layers, such as DI scopes on annotated classes, must be always loaded.
+3. Rules that `kotlin-ktlint` must follow must be always loaded.
+4. Use `paths` only for rules that govern a clearly bounded set of files.
+
+Write rules as decisions rather than descriptions ("DI: Hilt, Koin forbidden", not "we mostly use
+Hilt"). Agent definitions describe the workflow rather than your stack; if you edit one, run
+`./scripts/sdd sync-agents` afterwards.
 
 ### 7. Your deny list — `setup-user`
 
@@ -336,9 +350,11 @@ lines from `.gitignore` and commit each spec with its code.
 ```
 project-root/
 ├── SDD-README.md                  # this guide
-├── CLAUDE.md                      # architecture rules (tool-independent, single source)
+├── CLAUDE.md                      # spec-driven instructions and pointer to project rules
 ├── .claude/
 │   ├── settings.json              # project permissions (allow / ask); denies live in sddapp/
+│   ├── rules/                     # project rules; optional paths frontmatter for bounded rules
+│   ├── skills/                    # project skills: <name>/SKILL.md
 │   └── agents/                    # agent definitions — the SINGLE SOURCE, edited by hand
 │       ├── sdd-align.md           # used by `sdd align`
 │       ├── sdd-critique.md        # used by `sdd critique` (reviewer half)
@@ -348,11 +364,13 @@ project-root/
 │       └── kotlin-ktlint.md       # used by `sdd fix-ktlint`
 ├── .github/
 │   ├── copilot-instructions.md    # thin pointer: @CLAUDE.md + spec-first rule
-│   └── agents/*.agent.md          # GENERATED for Copilot — run `sdd sync-agents`, never edit
+│   ├── agents/*.agent.md          # GENERATED for Copilot — run `sdd sync-agents`, never edit
+│   └── instructions/*.instructions.md # GENERATED from .claude/rules/ by `sdd sync-rules`
 ├── scripts/
 │   ├── sdd                        # the CLI
 │   └── lib/
 │       ├── critique.sh            # critique-to-action loop
+│       ├── rules.sh               # generates Copilot path-specific instructions
 │       ├── driver-claude.sh       # Claude Code driver
 │       ├── driver-copilot.sh      # Copilot CLI driver
 │       ├── copilot-deny-hook.sh   # Copilot preToolUse hook, run through sddapp/copilot-plugin/
@@ -689,6 +707,27 @@ Run it after editing `.claude/agents/*.md`. It regenerates `.github/agents/*.age
 (tool names translated, `model:` and `color:` dropped). A second run changes nothing. The Copilot
 driver warns when `.github/agents/` is out of date.
 
+### `sync-rules`
+
+```bash
+./scripts/sdd sync-rules
+```
+
+Reads every Markdown rule under `.claude/rules/` recursively and generates the corresponding
+`.github/instructions/*.instructions.md` files for Copilot. Each output has an `applyTo` front
+matter field, a `GENERATED` marker naming its source rule, and the rule body. Run it after adding
+or changing rules; a second run with unchanged sources produces no diff. If `.claude/rules/` does
+not exist, it prints `nothing to sync`.
+
+The `paths` frontmatter accepts a block list, a flow list, one string or a comma-separated string.
+Patterns are kept in order. A comma inside a brace pattern cannot be represented in Copilot's
+`applyTo`, so that rule fails validation and is not generated. Unparseable frontmatter produces a
+warning naming the rule and reason, then generates it as an always instruction (`applyTo: "**"`).
+If two rules map to the same destination name, or a destination is a hand-written instruction
+without the `GENERATED` marker, the command reports an error and exits 1. Stale generated
+instructions are deleted when their source rule is removed; hand-written instruction files are
+never changed.
+
 ### `setup-user`
 
 ```bash
@@ -763,6 +802,17 @@ comes from the driver's `--model` flag, never from the agent file.
 | `sdd-implement` | `implement` | `sonnet` | `auto` | `SDD_MODEL_IMPLEMENT` | Read, Grep, Glob, Edit, Write, Bash | full |
 | `kotlin-ktlint` | `fix-ktlint` | `haiku` | `auto` | `SDD_MODEL_KTLINT` | Read, Grep, Glob, Edit | edit |
 
+Rule loading differs by agent:
+
+| Agent | Model · mode | Reads explicitly | Rules it receives |
+|-------|-------------|-----------------|-------------------|
+| `sdd-align` | opus · edit | `spec.md`, every `.claude/rules/**/*.md` | All rules |
+| `sdd-critique` | opus · read-only | `spec.md`, `sdd-verify.md`, every rule file; sometimes source | All rules |
+| `sdd-refine` | sonnet · edit | `spec.md`, critique report, every rule file | All rules |
+| `sdd-verify` | sonnet · read-only | `spec.md`, every `.claude/rules/**/*.md` | All rules |
+| `sdd-implement` | sonnet · full | `spec.md`, task source files | Always rules and conditional rules matching accessed files |
+| `kotlin-ktlint` | haiku · edit | Kotlin files with violations | Always rules; conditional rules may be ignored |
+
 A set `SDD_MODEL_*` wins on whichever backend runs. On Claude Code use an alias (`opus`, `sonnet`,
 `haiku`) or a full Claude model ID.
 
@@ -820,18 +870,23 @@ kit's own files and keeps the three you are expected to own:
 |------|-----------|-----|
 | `scripts/sdd`, `scripts/lib/*`, `specs/templates/*`, `SDD-README.md`, `.github/copilot-instructions.md` | replaced | the kit's own files; your changes here are lost, so keep local changes in a fork of the kit repository instead |
 | `.github/agents/*.agent.md` | regenerated | generated from your `.claude/agents/` by `sdd sync-agents`, which the installer runs |
+| `.github/instructions/*.instructions.md` | regenerated | generated from `.claude/rules/` by `sdd sync-rules`, which the installer runs |
 | `CLAUDE.md` | kept | your project's architecture rules |
 | `.claude/settings.json` | kept | your `allow`/`ask` policy |
 | `.claude/agents/*.md` | kept | the hand-edited single source; agents that are new in the kit are added |
 
-Nothing else under `.github/` (your workflows, for example) is touched, and neither is `sddapp/`:
-your deny list is never replaced. The Copilot hook script lives in `scripts/lib/` and is updated
-with the kit.
+The kit does not ship `.claude/rules/` or `.claude/skills/`: these project-owned files are not in
+the manifest and are never overwritten by `--update`.
+
+Other than regenerating `.github/agents/` and `.github/instructions/`, nothing under `.github/`
+(your workflows, for example) is touched. Neither is `sddapp/`: your deny list is never replaced.
+The Copilot hook script lives in `scripts/lib/` and is updated with the kit.
 
 Because these three are kept, a kit update that changed them does not reach your project on its
 own. The installer lists every kept file whose kit version differs, with a link to the kit's version
 on GitHub; merge what you need, then run `./scripts/sdd sync-agents` if you changed
-`.claude/agents/`.
+`.claude/agents/`. It also runs `sdd sync-rules` to regenerate the Copilot instructions from the
+project's rules.
 
 **Coming from SDD 0.3 or earlier:** the project's `scripts/lib/deny-list.txt` is no longer read, and
 the `deny` array the old kit put in `.claude/settings.json` is kept like the rest of that file. Run
@@ -860,6 +915,10 @@ have not adapted yet. The two flags cannot be combined.
 | `critique: needs_user` | A decision only you can make, or an item that lives in an answer line or the front matter. Read the named report, edit by hand, re-run `sdd critique`. **Never** re-run `sdd align` for this: it clears every answer |
 | `critique: failed` | The CLI or the model failed, or verify printed no `VERIFY:` line twice. Check the report named in the message, then re-run |
 | `verify: failed` | A real finding in the spec: read `verify/verify-<timestamp>.md`, fix the spec, re-run `sdd verify` |
+| A rule is not applied to a code change | Its `paths` pattern may not match the files the code agent reads, writes or edits |
+| A conditional rule is applied everywhere | Its frontmatter may be unparseable; it is then generated as an always rule. Check Claude Code's parsing with `claude --debug` |
+| Copilot does not see a changed rule | Run `./scripts/sdd sync-rules`; the Copilot instructions are generated from `.claude/rules/` |
+| A `README.md` under `.claude/rules/` is being applied | Every Markdown file there is a rule, including README files |
 | `✗ Cannot create 'sdd/001-x': a branch named 'sdd' already exists` | Git cannot hold both `sdd` and `sdd/…`. Use another prefix: `SDD_BRANCH_PREFIX=feature ./scripts/sdd start <spec>` |
 | `Wrong branch (main). Expected: sdd/001-x` on `implement` | Check out the spec's branch, or fix the `branch:` field if you renamed it |
 | `implement` prints `⚠ Still unticked after this run: …` | The agent did not tick those checkboxes — read its report above, then re-run `implement` (ticked tasks are skipped) or tick them by hand |
@@ -870,6 +929,16 @@ have not adapted yet. The two flags cannot be combined.
 | A command parses a spec oddly in an SSH/CI shell | Set a UTF-8 locale: `export LANG=en_US.UTF-8` |
 
 ## Changes in this version
+
+### 0.5.0 — Project rules and Copilot path-specific instructions
+
+Project rules now live in `.claude/rules/`, with optional path-based loading, and Copilot
+instructions are generated by `sdd sync-rules`. Agent definitions no longer hard-code Android
+stack requirements; specs are checked against the rules declared by each project. Projects that
+relied on those built-in stack checks must move their requirements into `CLAUDE.md` or
+`.claude/rules/`. Hardcoded user-facing strings are no longer a universal verify failure; declare
+that rule in the project when needed. Existing `.github/instructions/` files without the generated
+marker are preserved.
 
 1. **Linux is supported.** Front-matter writes no longer use the BSD-only `sed -i ''`; `new`,
    `ready`, `start`, `done`, `block` and `drop` now work with GNU sed too.
@@ -911,6 +980,10 @@ when it is needed.
 
 ## Limitations
 
+- `disable-model-invocation` is documented for Claude Code only; Copilot may still load a skill by
+  description match.
+- Conditional rules are appended to file-read tool results; smaller models may ignore them.
+- Copilot's comma-separated `applyTo` cannot express brace alternation containing commas.
 - `ready` does not check the spec's sections yet.
 - `done` always runs `checkCodeQuality assembleDevDebug`; a spec cannot choose another check.
 - There is no command to leave `blocked`; edit the front matter.

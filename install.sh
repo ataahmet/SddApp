@@ -298,8 +298,9 @@ main() {
   # generated copies, but the sources may be the project's own (kept by
   # --update, or its own agents beside the kit's), so regenerate them from what
   # is actually there.
-  local sync_out sync_ok=1
+  local sync_out sync_ok=1 rules_sync_out rules_sync_ok=1
   sync_out="$(bash "$target/scripts/sdd" sync-agents 2>&1)" || sync_ok=0
+  rules_sync_out="$(bash "$target/scripts/sdd" sync-rules 2>&1)" || rules_sync_ok=0
 
   local rule gitignore="$target/.gitignore"
   touch "$gitignore"
@@ -316,13 +317,25 @@ main() {
     say "✓ SDD updated $previous → $kit_version in $target — $n_new added, $n_upd replaced, $n_kept kept"
   fi
 
-  if [ "$sync_ok" -eq 0 ]; then
+  if [ "$sync_ok" -eq 0 ] || [ "$rules_sync_ok" -eq 0 ]; then
     say ""
-    warn "Could not regenerate .github/agents/ from .claude/agents/, so Copilot may run"
-    warn "different agent rules than Claude. Fix the cause and run ./scripts/sdd sync-agents:"
-    printf '%s\n' "$sync_out" | grep -v '^→\|^  ·' | sed 's/^/    /' >&2
+    if [ "$sync_ok" -eq 0 ]; then
+      warn "Could not regenerate .github/agents/ from .claude/agents/, so Copilot may run"
+      warn "different agent rules than Claude. Fix the cause and run ./scripts/sdd sync-agents:"
+      printf '%s\n' "$sync_out" | grep -v '^→\|^  ·' | sed 's/^/    /' >&2
+    elif [ "$update" -eq 1 ]; then
+      say "  .github/agents/ regenerated from your .claude/agents/"
+    fi
+    if [ "$rules_sync_ok" -eq 0 ]; then
+      warn "Could not regenerate .github/instructions/ from .claude/rules/, so Copilot may"
+      warn "not receive the same project rules as Claude. Fix the cause and run ./scripts/sdd sync-rules:"
+      printf '%s\n' "$rules_sync_out" | sed 's/^/    /' >&2
+    elif [ "$update" -eq 1 ]; then
+      say "  .github/instructions/ regenerated from your .claude/rules/"
+    fi
   elif [ "$update" -eq 1 ]; then
     say "  .github/agents/ regenerated from your .claude/agents/"
+    say "  .github/instructions/ regenerated from your .claude/rules/"
   fi
 
   if [ -n "$differs" ]; then

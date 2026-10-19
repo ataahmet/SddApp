@@ -1,0 +1,8 @@
+→ Syncing .claude/agents/ → .github/agents/ ...
+  · kotlin-ktlint.md → .github/agents/kotlin-ktlint.agent.md
+  · sdd-align.md → .github/agents/sdd-align.agent.md
+  · sdd-critique.md → .github/agents/sdd-critique.agent.md
+  · sdd-implement.md → .github/agents/sdd-implement.agent.md
+  · sdd-refine.md → .github/agents/sdd-refine.agent.md
+  · sdd-verify.md → .github/agents/sdd-verify.agent.md
+✓ .github/agents/ regenerated.

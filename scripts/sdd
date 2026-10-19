@@ -16,6 +16,8 @@ source "$ROOT/scripts/lib/driver-claude.sh"
 source "$ROOT/scripts/lib/driver-copilot.sh"
 # shellcheck source=lib/critique.sh
 source "$ROOT/scripts/lib/critique.sh"
+# shellcheck source=lib/rules.sh
+source "$ROOT/scripts/lib/rules.sh"
 
 # Agent backend selection: claude | copilot | auto (default). `auto` resolves by
 # binary presence only — copilot first, then claude (see resolve_agent_backend) —
@@ -940,7 +942,9 @@ Critique Log may already show this round as CONVERGED. That is expected, not a m
   fi
   cat <<EOF
 Use the sdd-verify subagent for spec: $spec
-Judge the spec's CONTENT against CLAUDE.md only. The lifecycle state written by scripts/sdd —
+Read every file under .claude/rules/ with your Read tool. Judge the spec's CONTENT against
+CLAUDE.md and every rule file under .claude/rules/ only. The lifecycle state written by
+scripts/sdd —
 the front-matter fields status, branch, alignment, verify, critique, critique_score,
 critique_rounds, created, updated, blocked_reason, dropped_reason, and the '## Critique Log'
 table — is out of scope: its values, and whether they agree with each other, are never a FAIL
@@ -1221,6 +1225,7 @@ Usage:
   sdd implement <spec.md> [Task]                     Implement a task; omit Task to implement every open (unticked) task in order (active+branch, alignment: resolved required)
   sdd fix-ktlint [gradle-task]                       Fix ktlint violations with agent (default: app:ktlint)
   sdd sync-agents                                    Regenerate .github/agents/*.agent.md from .claude/agents/*.md
+  sdd sync-rules                                     Regenerate .github/instructions/*.instructions.md from .claude/rules/*.md
   sdd setup-user                                     REQUIRED once per project: create sddapp/deny-list.txt with defaults and apply it to Claude Code and Copilot CLI; fill in the list, then run it again
   sdd done   <spec.md>                               Quality gates + status: done
   sdd block  <spec.md> "<reason>"                    status: blocked
@@ -1248,6 +1253,7 @@ main() {
     verify)         cmd_verify "$@" ;;
     fix-ktlint)     cmd_fix_ktlint "$@" ;;
     sync-agents)    cmd_sync_agents "$@" ;;
+    sync-rules)     cmd_sync_rules "$@" ;;
     setup-user)     cmd_setup_user "$@" ;;
     done)           cmd_done "$@" ;;
     block)          cmd_block "$@" ;;

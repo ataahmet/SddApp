@@ -53,8 +53,8 @@ asking a question", not "nothing obviously wrong".
 
 | # | Axis | 2 points requires |
 |---|------|-------------------|
-| R1 | **CLAUDE.md compliance** | Architecture, DI scopes, RxJava2-only, Hilt, Timber, Gson — every constraint the spec touches is honoured, and any deviation is declared under §10 with a reason. |
-| R2 | **Contract completeness** | Request/Response/ViewEntity are named and typed, error paths and empty/loading states are specified, nullability is explicit. |
+| R1 | **Project-rules compliance** | Every rule in CLAUDE.md and `.claude/rules/` that the spec touches is honoured; any deviation is declared under Deviations with a reason. |
+| R2 | **Contract completeness** | The contracts the project rules require are named and typed; error, empty and loading states are specified; nullability is explicit. |
 | R3 | **Task ↔ criteria coverage** | Every acceptance criterion is reachable from at least one task, and every task serves a criterion. No orphans in either direction. |
 | R4 | **Testability** | The test plan names concrete test classes and cases, covers the error paths from R2, and its assertions are checkable without further design work. |
 | R5 | **Alignment sufficiency** | Each answered open decision is actually decisive, internally consistent with the rest of the spec, and does not contradict an earlier answer. |
@@ -128,8 +128,8 @@ After the header:
    `- [CRITICAL] **§4 Contracts** → <CLAUDE.md rule or gap> → <the concrete edit the spec needs>`
 
    The third part is an instruction the executor can act on without asking you anything. Write
-   "add `error: ApiError?` to `LoginResponse` and a `LoginViewEntity.Error` state" — not
-   "clarify error handling".
+   "add an `error` field of the error type the project rules name, and an error state to the UI
+   model" — not "clarify error handling".
 
    Keep the bold location **stable** for the same issue across rounds (always `**§9 Q3**`,
    not `**§9 Q3**` one round and `**Alignment Q3**` the next): the script compares the
@@ -140,7 +140,8 @@ After the header:
 
 ## Constraints
 
-- CLAUDE.md is already loaded — reference its rules by section number, don't re-read it.
+- CLAUDE.md is already loaded. Before judging the spec, read every file under `.claude/rules/`
+  with Read. Cite a rule as `<file>` › `<heading>`; rule files have no section numbers.
 - Never modify or create files. Never run commands.
 - Do not repeat an earlier round's resolved items as if they were new. On a cross-round
   review, state per earlier item whether it is now resolved.

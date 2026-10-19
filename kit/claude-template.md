@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 <!-- Fill in the three sections below for this project before the first spec:
-     see SDD-README.md, "6. Adapt CLAUDE.md to your project". -->
+     put project rules in .claude/rules/; see SDD-README.md, "6. Adapt the project rules". -->
 
 ## Architecture & Data Flow
 

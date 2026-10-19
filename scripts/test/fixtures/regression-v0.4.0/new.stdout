@@ -1,0 +1,3 @@
+✓ Spec created: specs/refactors/900-regression-fixture/spec.md  (status: draft)
+  Next: fill it in → sdd ready → sdd align → sdd verify → sdd start
+  ready:  ./scripts/sdd ready specs/refactors/900-regression-fixture/spec.md

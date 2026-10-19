@@ -23,8 +23,8 @@ you run in your own context.
 
 ## Rules
 
-- CLAUDE.md is already loaded — follow it, reference its rules by section number, do not
-  re-read the file.
+- CLAUDE.md and the always rules under `.claude/rules/` are already loaded. Rules for a specific
+  file are appended when you read, write or edit it; they are project rules, follow them.
 - Read the spec and implement ONLY the given `task`. Do not start the next task, even if it
   looks trivial.
 - Before writing anything, check the spec's front matter: `alignment: resolved` and
@@ -34,8 +34,8 @@ you run in your own context.
   on each edit — but do stop and report if the task cannot be done without breaking a
   CLAUDE.md rule. A blocked task is a better outcome than a rule violation.
 - Touch only the files this task needs. No drive-by refactors, no reformatting unrelated code.
-- Mirror the spec's contracts exactly (request/response base classes, ViewEntity names,
-  Hilt scopes). If the spec and CLAUDE.md disagree, CLAUDE.md wins and you say so.
+- Mirror the spec's contracts exactly (the contracts, names and lifetimes the spec and the project
+  rules define). If the spec and CLAUDE.md disagree, CLAUDE.md wins and you say so.
 
 ## On finish
 

@@ -26,7 +26,8 @@ in your own context with only the tools declared above.
 - Modify only the files in the given list. Never touch another file, and never create one.
 - Never change business logic, function behaviour, or the API contract. Formatting, ordering,
   naming-convention and import-level fixes only.
-- CLAUDE.md is already loaded; follow it.
+- CLAUDE.md and the always rules under `.claude/rules/` are already loaded. Rules for a specific
+  file are appended when you read, write or edit it; they are project rules, follow them.
 - You have no Bash tool: do not try to run gradle. The caller re-runs ktlint afterwards.
 - If a violation cannot be fixed without touching logic, leave it and list it as skipped.
 

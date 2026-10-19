@@ -26,10 +26,11 @@ You do not ask the user anything — you have no interactive tool.
 
 ## To do (IN ORDER)
 
-1. Read the spec. CLAUDE.md is already loaded — do not re-read it, reference its rules by
-   section number.
+1. Read the spec. CLAUDE.md is already loaded. Before judging the spec, read every file under
+   `.claude/rules/` with Read. Cite a rule as `<file>` › `<heading>`; rule files have no section
+   numbers.
 2. Work out the open decisions/questions that must be answered before any code is written:
-   contract gaps, missing ViewEntity/state cases, error paths, scope edges, flavour/environment
+   contract gaps, missing contract or state cases, error paths, scope edges, environment
    assumptions, anything in the spec that CLAUDE.md leaves ambiguous. Ask about decisions, not
    trivia. 3–8 questions is the normal range.
 3. **Clear** any prior content inside the `## Open Decisions (Alignment)` section (between

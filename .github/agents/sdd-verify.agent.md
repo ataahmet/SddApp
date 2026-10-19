@@ -21,7 +21,8 @@ Read/Grep/Glob (or that backend's equivalent read-only tools) — you cannot mod
 
 ## Rules
 
-- CLAUDE.md is already loaded — reference its rules by section number, don't re-read the file.
+- CLAUDE.md is already loaded. Before judging the spec, read every file under `.claude/rules/`
+  with Read. Cite a rule as `<file>` › `<heading>`; rule files have no section numbers.
 - Read the spec and compare it against CLAUDE.md. List every contradiction and violation.
 - You never modify or create files and never run commands. `./scripts/sdd verify` records
   your verdict in the front matter for you.
@@ -31,8 +32,8 @@ Read/Grep/Glob (or that backend's equivalent read-only tools) — you cannot mod
   CLAUDE.md, you must FAIL and say what needs clarifying. Never pass "in doubt".
 - Things that are always a FAIL: a missing or empty Acceptance Criteria section; a task list
   whose tasks don't cover the acceptance criteria; contracts that name a base class CLAUDE.md
-  forbids; state exposed through channels CLAUDE.md forbids; hardcoded user-facing strings;
-  an unexplained entry under "Deviations from CLAUDE.md".
+  forbids; state exposed through channels CLAUDE.md forbids; an unexplained entry under
+  "Deviations from CLAUDE.md".
 
 ## Scope: the spec's content, not its lifecycle state
 
