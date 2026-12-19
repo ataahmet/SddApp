@@ -8,6 +8,7 @@ PASS=0
 FAIL=0
 
 cleanup() {
+  rm -f "$ROOT/scripts/.test-sdd-source"
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -44,6 +45,17 @@ assert_file_not_contains() {
   fi
 }
 
+assert_line_present_once() {
+  local file="$1"
+  local text="$2"
+  local label="$3"
+  if [ "$(grep -Fxc -- "$text" "$file")" -eq 1 ]; then
+    pass "$label"
+  else
+    fail "$label"
+  fi
+}
+
 new_spec() {
   local file="$1"
   cat > "$file" <<'EOF'
@@ -74,18 +86,57 @@ if [ -z "${SDD_TEST_BASH_COMPAT:-}" ] && [ -x /bin/bash ]; then
   fi
 fi
 
+# check_alignment_format accepts indentation and retains the existing warning.
+format_valid="$TMP/format-valid.md"
+new_spec "$format_valid"
+cat >> "$format_valid" <<'EOF'
+1. **Question:** Choose the implementation scope.
+    - [ ] A) Unit only
+    - [x] B) Unit and UI
+    - [ ] C) UI only
+    - [ ] D) No tests
+    - [ ] Other:
+    - **Answer:** 
+EOF
+sed '$d' "$ROOT/scripts/sdd" > "$ROOT/scripts/.test-sdd-source"
+source "$ROOT/scripts/.test-sdd-source"
+format_valid_out="$(check_alignment_format "$format_valid")"
+if printf '%s\n' "$format_valid_out" | grep -Fq "Q1"; then
+  fail "valid indented options have no format warning"
+else
+  pass "valid indented options have no format warning"
+fi
+
+format_wrong="$TMP/format-wrong.md"
+new_spec "$format_wrong"
+cat >> "$format_wrong" <<'EOF'
+1. **Question:** Choose the implementation scope.
+    - [ ] A) Unit only
+    - [x] B) Unit and UI
+    - [ ] D) No tests
+    - [ ] Other:
+    - **Answer:** 
+EOF
+format_wrong_out="$(check_alignment_format "$format_wrong")"
+if printf '%s\n' "$format_wrong_out" | grep -Fq "Q1"; then
+  pass "wrong indented option count keeps format warning"
+else
+  fail "wrong indented option count keeps format warning"
+fi
+
 # Valid single selection.
 spec="$TMP/valid.md"
 new_spec "$spec"
 cat >> "$spec" <<'EOF'
 1. **Question:** Choose the implementation scope.
-- [ ] A) Unit only
-- [x] B) Unit and UI
-- [ ] C) UI only
-- [ ] D) No tests
-- [ ] Other:
-- **Answer:** 
+    - [ ] A) Unit only
+    - [x] B) Unit and UI
+    - [ ] C) UI only
+    - [ ] D) No tests
+    - [ ] Other:
+    - **Answer:** 
 EOF
+cp "$spec" "$TMP/valid.before"
 if "$ROOT/scripts/sdd" align-resolve "$spec" >"$TMP/valid.out" 2>&1; then
   pass "valid selection resolves"
 else
@@ -93,6 +144,11 @@ else
 fi
 assert_file_contains "$spec" "- **Answer:** Unit and UI" "selected option copied to Answer"
 assert_file_contains "$spec" "alignment: resolved" "valid selection sets alignment resolved"
+assert_line_present_once "$spec" "    - [ ] A) Unit only" "indented A option preserved"
+assert_line_present_once "$spec" "    - [x] B) Unit and UI" "indented selected option preserved"
+assert_line_present_once "$spec" "    - [ ] C) UI only" "indented C option preserved"
+assert_line_present_once "$spec" "    - [ ] D) No tests" "indented D option preserved"
+assert_line_present_once "$spec" "    - [ ] Other:" "indented Other option preserved"
 
 # Valid Other selection.
 spec="$TMP/other.md"
@@ -106,34 +162,40 @@ cat >> "$spec" <<'EOF'
 - [x] Other: Kotest
 - **Answer:** 
 EOF
+cp "$spec" "$TMP/other.before"
 "$ROOT/scripts/sdd" align-resolve "$spec" >"$TMP/other.out" 2>&1
 assert_file_contains "$spec" "- **Answer:** Kotest" "Other text copied to Answer"
+assert_line_present_once "$spec" "- [ ] A) XCTest" "unindented A option preserved"
+assert_line_present_once "$spec" "- [ ] B) Espresso" "unindented B option preserved"
+assert_line_present_once "$spec" "- [ ] C) Robolectric" "unindented C option preserved"
+assert_line_present_once "$spec" "- [ ] D) JUnit" "unindented D option preserved"
+assert_line_present_once "$spec" "- [x] Other: Kotest" "unindented selected Other preserved"
 
 # Invalid selections fail atomically and leave the spec byte-identical.
 spec="$TMP/invalid.md"
 new_spec "$spec"
 cat >> "$spec" <<'EOF'
 1. **Question:** Choose one.
-- [ ] A) Alpha
-- [ ] B) Beta
-- [ ] C) Gamma
-- [ ] D) Delta
-- [ ] Other:
-- **Answer:** 
+    - [ ] A) Alpha
+    - [ ] B) Beta
+    - [ ] C) Gamma
+    - [ ] D) Delta
+    - [ ] Other:
+    - **Answer:** 
 2. **Question:** Choose multiple.
-- [x] A) Alpha
-- [x] B) Beta
-- [ ] C) Gamma
-- [ ] D) Delta
-- [ ] Other:
-- **Answer:** 
+    - [x] A) Alpha
+    - [x] B) Beta
+    - [ ] C) Gamma
+    - [ ] D) Delta
+    - [ ] Other:
+    - **Answer:** 
 3. **Question:** Choose Other.
-- [ ] A) Alpha
-- [ ] B) Beta
-- [ ] C) Gamma
-- [ ] D) Delta
-- [x] Other:
-- **Answer:** 
+    - [ ] A) Alpha
+    - [ ] B) Beta
+    - [ ] C) Gamma
+    - [ ] D) Delta
+    - [x] Other:
+    - **Answer:** 
 EOF
 cp "$spec" "$TMP/invalid.before"
 if "$ROOT/scripts/sdd" align-resolve "$spec" >"$TMP/invalid.out" 2>&1; then
@@ -167,18 +229,26 @@ spec="$TMP/mixed.md"
 new_spec "$spec"
 cat >> "$spec" <<'EOF'
 1. **Question:** Choose the implementation scope.
-- [ ] A) Unit only
-- [ ] B) Unit and UI
-- [x] C) UI only
-- [ ] D) No tests
-- [ ] Other:
-- **Answer:** 
+    - [ ] A) Unit only
+    - [ ] B) Unit and UI
+    - [x] C) UI only
+    - [ ] D) No tests
+    - [ ] Other:
+    - **Answer:** 
 2. **Question:** Describe the migration.
 - **Answer:** Keep the old format during migration.
+3. **Question:** Choose the delivery mode.
+- [ ] A) Incremental
+- [x] B) Coordinated
+- [ ] C) Single phase
+- [ ] D) Big bang
+- [ ] Other:
+- **Answer:** 
 EOF
 "$ROOT/scripts/sdd" align-resolve "$spec" >"$TMP/mixed.out" 2>&1
 assert_file_contains "$spec" "- **Answer:** UI only" "mixed checkbox resolved"
 assert_file_contains "$spec" "- **Answer:** Keep the old format during migration." "mixed legacy retained"
+assert_file_contains "$spec" "- **Answer:** Coordinated" "mixed unindented checkbox resolved"
 
 echo
 echo "Alignment tests: $PASS passed, $FAIL failed"
