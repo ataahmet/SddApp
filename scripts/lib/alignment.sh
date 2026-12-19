@@ -21,16 +21,16 @@ alignment_validate_checkbox() { # <file> <question-number>
       }
       if (!inquestion) next
       if (/^#{1,6}[[:space:]]/) inquestion=0
-      if (inquestion && /^-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]+/) {
+      if (inquestion && /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]+/) {
         line=$0
-        sub(/^-[[:space:]]+\[/, "", line)
+        sub(/^[[:space:]]*-[[:space:]]+\[/, "", line)
         mark=substr(line,1,1)
         if (mark=="x" || mark=="X") selected++
         next
       }
-      if (inquestion && /^-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) {
+      if (inquestion && /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) {
         line=$0
-        sub(/^-[[:space:]]+\[/, "", line)
+        sub(/^[[:space:]]*-[[:space:]]+\[/, "", line)
         mark=substr(line,1,1)
         if (mark=="x" || mark=="X") {
           selected++
@@ -70,7 +70,7 @@ alignment_check() { # <file>
         incheckbox=0
         next
       }
-      if (line ~ /^-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)]/) incheckbox=1
+      if (line ~ /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)]/) incheckbox=1
       if (line ~ /\*\*Answer:\*\*/) {
         answ++
         a=line
@@ -124,8 +124,8 @@ alignment_validate() { # <file>
         }
         if (!inquestion) next
         if (/^#{1,6}[[:space:]]/) inquestion=0
-        if (inquestion && /^-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]+/) checkbox=1
-        if (inquestion && /^-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) checkbox=1
+        if (inquestion && /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]+/) checkbox=1
+        if (inquestion && /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) checkbox=1
       }
       END { print checkbox?1:0 }
     ' "$spec")"
@@ -221,22 +221,24 @@ alignment_resolve() { # <file>
         print
         next
       }
-      if (inquestion && /^-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]+/) {
+      if (inquestion && /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]+/) {
         checkbox=1
         line=$0
-        sub(/^-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]*/, "", line)
-        sub(/^-[[:space:]]+\[/, "", $0)
-        mark=substr($0,1,1)
+        sub(/^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]*/, "", line)
+        mark_line=$0
+        sub(/^[[:space:]]*-[[:space:]]+\[/, "", mark_line)
+        mark=substr(mark_line,1,1)
         if (mark=="x" || mark=="X") selected=trim(line)
         print
         next
       }
-      if (inquestion && /^-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) {
+      if (inquestion && /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) {
         checkbox=1
         line=$0
-        sub(/^-[[:space:]]+\[[ xX]\][[:space:]]*Other:[[:space:]]*/, "", line)
-        sub(/^-[[:space:]]+\[/, "", $0)
-        mark=substr($0,1,1)
+        sub(/^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]*Other:[[:space:]]*/, "", line)
+        mark_line=$0
+        sub(/^[[:space:]]*-[[:space:]]+\[/, "", mark_line)
+        mark=substr(mark_line,1,1)
         if (mark=="x" || mark=="X") selected=trim(line)
         print
         next
