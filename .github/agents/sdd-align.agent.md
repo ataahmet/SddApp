@@ -36,11 +36,26 @@ You do not ask the user anything — you have no interactive tool.
    (the `sdd` script parses it):
 
        1. **Question:** <question>
-          - **Answer:**
+           - [ ] A) <concrete candidate answer>
+           - [ ] B) <concrete candidate answer>
+           - [ ] C) <concrete candidate answer>
+           - [ ] D) <concrete candidate answer>
+           - [ ] Other:
+           - **Answer:**
        2. **Question:** <question>
-          - **Answer:**
+           - [ ] A) <concrete candidate answer>
+           - [ ] B) <concrete candidate answer>
+           - [ ] C) <concrete candidate answer>
+           - [ ] D) <concrete candidate answer>
+           - [ ] Other:
+           - **Answer:**
 
-   Leave every `- **Answer:** ` line **empty** — the user fills them in later.
+   Every question must have exactly four lettered options A through D and exactly one `Other`
+   line. The options must be concrete and mutually exclusive. Reframe a yes/no or narrow
+   question into a decision with four real choices when needed. If you cannot produce exactly
+   four genuine choices, drop that question instead of inventing filler options such as
+   "decide later" or "out of scope". Leave every `- **Answer:**` line empty — the user fills
+   it in later by selecting one checkbox and, for `Other`, adding text after `Other:`.
 4. Report, in at most three lines: how many questions you wrote and which topics they cover.
 
 ## Constraints

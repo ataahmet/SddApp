@@ -37,6 +37,7 @@ jobs:
       - name: Smoke-test install → new → list → update in a fresh project
         run: |
           set -euo pipefail
+          bash "$GITHUB_WORKSPACE/scripts/tests/test-alignment.sh"
           proj="$RUNNER_TEMP/proj" && mkdir -p "$proj" && cd "$proj" && git init -q
           SDD_TARBALL="$GITHUB_WORKSPACE/dist/sdd.tar.gz" bash "$GITHUB_WORKSPACE/install.sh"
           ./scripts/sdd version | grep -Fx "sdd $KIT_VERSION"
