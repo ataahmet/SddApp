@@ -16,6 +16,8 @@ source "$ROOT/scripts/lib/driver-claude.sh"
 source "$ROOT/scripts/lib/driver-copilot.sh"
 # shellcheck source=lib/critique.sh
 source "$ROOT/scripts/lib/critique.sh"
+# shellcheck source=lib/alignment.sh
+source "$ROOT/scripts/lib/alignment.sh"
 
 # Agent backend selection: claude | copilot | auto (default). `auto` resolves by
 # binary presence only — copilot first, then claude (see resolve_agent_backend) —
@@ -196,27 +198,70 @@ section_filled() {
 
 # Scan the Alignment section: QUEST=.. ANSW=.. EMPTY=.. and optionally MISS=..
 check_alignment() {
-  awk '
-    function trim(s){ gsub(/^[[:space:]]+|[[:space:]]+$/,"",s); return s }
-    BEGIN { insec=0; quest=0; answ=0; empty=0; lastq=""; miss=""; incmt=0 }
-    /^#{1,6}[[:space:]].*Open Decisions \(Alignment\)/ { insec=1; next }
-    insec && /^#{1,6}[[:space:]]/ { insec=0 }
-    insec {
-      line=$0
-      if (incmt) { if (line ~ /-->/) incmt=0; next }
-      if (line ~ /<!--/ && line !~ /-->/) { incmt=1; next }
-      gsub(/<!--.*-->/, "", line)
-      if (line ~ /\*\*Question:\*\*/) { quest++; q=line; sub(/.*\*\*Question:\*\*/,"",q); lastq=trim(q) }
-      if (line ~ /\*\*Answer:\*\*/) {
-        answ++; a=line; sub(/.*\*\*Answer:\*\*/,"",a); a=trim(a)
-        if (a==""){ empty++; miss=miss (miss=="" ? ("# " answ) : lastq) }
+  alignment_check "$1"
+}
+
+check_alignment_format() {
+  local spec="$1"
+  local warning
+
+  warning="$(awk '
+    function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    function reset() {
+      letters=0; other=0; a=0; b=0; c=0; d=0; extra=0
+    }
+    function finish() {
+      if (question && (letters != 4 || other != 1 || a != 1 || b != 1 || c != 1 || d != 1 || extra)) {
+        print "Q" question
       }
     }
-    END {
-      printf "QUEST=%d ANSW=%d EMPTY=%d\n", quest, answ, empty
-      if (empty>0) printf "MISS=%s\n", miss
+    /^#{1,6}[[:space:]].*Open Decisions \(Alignment\)/ { insec=1; next }
+    insec && /^#{1,6}[[:space:]]/ {
+      finish()
+      insec=0
+      question=0
+      next
     }
-  ' "$1"
+    insec && /\*\*Question:\*\*/ {
+      finish()
+      question++
+      reset()
+      next
+    }
+    insec && question {
+      if ($0 ~ /^-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]+/) {
+        letters++
+        line=$0
+        sub(/^-[[:space:]]+\[[ xX]\][[:space:]]+/, "", line)
+        if (line ~ /^A\)[[:space:]]*/) {
+          sub(/^A\)[[:space:]]*/, "", line)
+          if (trim(line)!="") a++
+        } else if (line ~ /^B\)[[:space:]]*/) {
+          sub(/^B\)[[:space:]]*/, "", line)
+          if (trim(line)!="") b++
+        } else if (line ~ /^C\)[[:space:]]*/) {
+          sub(/^C\)[[:space:]]*/, "", line)
+          if (trim(line)!="") c++
+        } else if (line ~ /^D\)[[:space:]]*/) {
+          sub(/^D\)[[:space:]]*/, "", line)
+          if (trim(line)!="") d++
+        }
+      } else if ($0 ~ /^-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) {
+        other++
+      } else if ($0 ~ /^-[[:space:]]+\[[ xX]\][[:space:]]+[A-Z][)][[:space:]]+/) {
+        extra++
+      }
+    }
+    END { finish() }
+  ' "$spec")"
+
+  if [ -n "$warning" ]; then
+    echo "⚠ Alignment format warning:"
+    printf '%s\n' "$warning" | while IFS= read -r item; do
+      echo "  $item: missing exactly four lettered options plus Other"
+    done
+    echo "  Re-run 'sdd align $spec' to regenerate the alignment questions."
+  fi
 }
 
 # Are the Open Decisions answered AND formally resolved via align-resolve?
@@ -389,9 +434,16 @@ Manual fallback protocol (do it by hand instead of dispatching an agent):
   1. Read CLAUDE.md and the target spec yourself.
   2. Write the alignment questions into the spec's '## Open Decisions (Alignment)' section:
        N. **Question:** <question>
-       - **Answer:**
-  3. Fill each '- **Answer:**' line by asking the user (don't answer yourself).
-  4. Once answers are filled: ./scripts/sdd align-resolve <spec>  (sets alignment: resolved)
+            - [ ] A) <concrete candidate answer>
+            - [ ] B) <concrete candidate answer>
+            - [ ] C) <concrete candidate answer>
+            - [ ] D) <concrete candidate answer>
+            - [ ] Other:
+            - **Answer:**
+   3. Every question must have exactly four concrete, mutually exclusive options plus Other.
+      Leave each '- **Answer:**' line empty; do not answer the questions yourself.
+   4. The user selects one checkbox and runs ./scripts/sdd align-resolve <spec>.
+      "Other:" may be selected only with non-empty text after it.
   5. Review the spec against CLAUDE.md by hand, then: ./scripts/sdd verify <spec>
   6. Implement tasks by hand, following CLAUDE.md; fix ktlint violations by hand too.
   See README.md for CLI setup (claude or copilot).
@@ -764,7 +816,7 @@ cmd_align() {
 
   # Add skeleton if Open Decisions (Alignment) section is missing
   if ! grep -qiE "^#{1,6}.*Open Decisions \(Alignment\)" "$spec"; then
-    printf '\n## Open Decisions (Alignment)\n--- Agent fills this in; each item: bold Question line + bold Answer line below it ---\n' >> "$spec"
+    printf '\n## Open Decisions (Alignment)\n--- Agent fills this in; each item has four lettered options, Other, and a bold Answer line ---\n' >> "$spec"
   fi
   # Alignment gate: 'start' is blocked until answered.
   fm_upsert "$spec" alignment "pending"
@@ -782,10 +834,11 @@ cmd_align() {
   # and exits — no TUI, no chat.
   run_agent "sdd-align" "edit" "align" \
     "Use the sdd-align subagent for spec: $spec"
+  check_alignment_format "$spec"
   echo
   echo "✓ Alignment questions written. Status:"
   grep -E '^alignment:' "$spec" || true
-  echo "  Next: open the spec, fill each '- **Answer:**' line, then:"
+  echo "  Next: open the spec, select one checkbox for each question (and fill 'Other:' text if selected), then:"
   echo "    ./scripts/sdd align-resolve $spec"
   echo "    ./scripts/sdd critique $spec"
   echo "    ./scripts/sdd verify $spec"
@@ -797,22 +850,25 @@ cmd_align_resolve() {
   grep -qiE "^#{1,6}.*Open Decisions \(Alignment\)" "$spec" || {
     echo "✗ Spec has no '## Open Decisions (Alignment)' section. Run 'sdd align' first."; exit 1; }
 
-  local out quest answ empty miss
+  local out quest flag
   out="$(check_alignment "$spec")"
   quest="$(printf '%s' "$out" | sed -n 's/.*QUEST=\([0-9]*\).*/\1/p')"
-  answ="$(printf '%s' "$out" | sed -n 's/.*ANSW=\([0-9]*\).*/\1/p')"
-  empty="$(printf '%s' "$out" | sed -n 's/.*EMPTY=\([0-9]*\).*/\1/p')"
-  miss="$(printf '%s\n' "$out" | sed -n 's/^MISS=//p')"
+  flag="$(fm_get "$spec" alignment)"
 
   if [ "${quest:-0}" -eq 0 ]; then
+    if [ "$flag" != "pending" ]; then
+      fm_set "$spec" alignment "pending"
+    fi
     echo "✗ No '**Question:**' entries in Alignment section. Run 'sdd align' to add them."; exit 1
   fi
-  if [ "${answ:-0}" -lt "${quest:-0}" ] || [ "${empty:-0}" -gt 0 ]; then
-    echo "✗ Not all questions answered (quest=$quest, answered=$(( answ - empty ))/$quest)."
-    [ -n "$miss" ] && echo "  Missing answers: $miss"
-    echo "  Fill each '- **Answer:**' line under every '**Question:**', then try again."
+
+  if ! alignment_resolve "$spec"; then
+    if [ "$flag" != "pending" ]; then
+      fm_set "$spec" alignment "pending"
+    fi
     exit 1
   fi
+
   fm_set "$spec" alignment "resolved"
   fm_set "$spec" updated "$(today)"
   echo "✓ All alignment questions answered → alignment: resolved ($quest/$quest)."

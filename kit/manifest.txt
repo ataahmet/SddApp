@@ -8,6 +8,7 @@ SDD-README.md
 .github/copilot-instructions.md
 scripts/lib/copilot-deny-hook.sh
 scripts/lib/critique.sh
+scripts/lib/alignment.sh
 scripts/lib/deny-list.default.txt
 scripts/lib/driver-claude.sh
 scripts/lib/driver-copilot.sh
