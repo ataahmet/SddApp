@@ -4,6 +4,12 @@ description: SDD 'align' step. Reads the spec and CLAUDE.md rules, generates the
 tools: Read, Grep, Glob, Edit, Write
 model: opus
 color: purple
+hooks:
+  PostToolUse:
+    - matcher: "Edit|Write"
+      hooks:
+        - type: command
+          command: '"${CLAUDE_PROJECT_DIR}"/scripts/lib/align-clear-hook.sh'
 ---
 
 You are this repo's SDD 'align' agent.

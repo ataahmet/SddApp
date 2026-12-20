@@ -3,6 +3,138 @@
 # This file is bash 3.2-compatible: it deliberately avoids associative arrays
 # and other bash-4+ features.
 
+# Clear answers pre-filled by an alignment agent.  Questions and all other
+# sections remain unchanged.  The return value is 0 on success; the number of
+# cleared items is printed to stdout.
+alignment_clear_answers() { # <file>
+  local spec="$1"
+  local tmp count_file count
+
+  [ -f "$spec" ] || return 1
+  [ -r "$spec" ] || return 1
+
+  tmp="$spec.tmp.$$"
+  count_file="$spec.count.$$"
+  rm -f "$tmp" "$count_file"
+
+  if ! awk -v count_file="$count_file" '
+    function trim(s) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); return s }
+    function mask_inline(s, a) {
+      a=s
+      while (match(a, /<!--[^>]*-->/)) {
+        m=""
+        for (i=1; i<RSTART; i++) m=m substr(a,i,1)
+        for (i=RSTART; i<RSTART+RLENGTH; i++) m=m " "
+        for (i=RSTART+RLENGTH; i<=length(a); i++) m=m substr(a,i,1)
+        a=m
+      }
+      return a
+    }
+    BEGIN { insec=0; incomment=0; count=0 }
+    /^#{1,6}[[:space:]].*Open Decisions \(Alignment\)/ {
+      insec=1
+      print
+      next
+    }
+    insec && /^#{1,6}[[:space:]]/ {
+      insec=0
+      print
+      next
+    }
+    !insec { print; next }
+    insec {
+      line=$0
+
+      if (incomment) {
+        if (line ~ /-->/) {
+          sub(/^.*-->/, "", line)
+          if (trim(line)=="" || line ~ /^[[:space:]]*$/) {
+            print $0
+            incomment=0
+            next
+          }
+          incomment=0
+          $0=line
+        } else {
+          print $0
+          next
+        }
+      }
+
+      if (line ~ /^[[:space:]]*<!--/ && line !~ /-->/) {
+        print $0
+        incomment=1
+        next
+      }
+
+      masked=mask_inline(line)
+      changed=0
+
+      if (masked ~ /^[[:space:]]*-[[:space:]]+\[[xX]\][[:space:]]+[A-D][)][[:space:]]/) {
+        sub(/\[[xX]\]/, "[ ]", line)
+        count++
+        changed=1
+      }
+
+      if (masked ~ /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/) {
+        other=masked
+        sub(/^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/, "", other)
+
+        mark_line=masked
+        sub(/^[[:space:]]*-[[:space:]]+\[/, "", mark_line)
+        mark=substr(mark_line,1,1)
+        if (mark=="x" || mark=="X") {
+          sub(/\[[xX]\]/, "[ ]", line)
+          count++
+        }
+
+        original=masked
+        sub(/^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+Other:[[:space:]]*/, "", original)
+        if (trim(other)!="" && trim(original)!="") {
+          indent=line
+          sub(/-.*/, "", indent)
+          line=indent "- [ ] Other:"
+          count++
+        }
+      }
+
+      if (masked ~ /\*\*Answer:\*\*/) {
+        answer=masked
+        sub(/^.*\*\*Answer:\*\*/, "", answer)
+        if (trim(answer)!="") {
+          sub(/\*\*Answer:\*\*.*$/, "**Answer:**", line)
+          count++
+        }
+      }
+
+      print line
+    }
+    END { print count > count_file }
+  ' "$spec" > "$tmp"; then
+    rm -f "$tmp" "$count_file"
+    return 1
+  fi
+
+  if [ ! -f "$count_file" ]; then
+    rm -f "$tmp"
+    return 1
+  fi
+  count="$(cat "$count_file")"
+  rm -f "$count_file"
+
+  if [ "$count" -gt 0 ]; then
+    if ! mv "$tmp" "$spec"; then
+      rm -f "$tmp"
+      return 1
+    fi
+  else
+    rm -f "$tmp"
+  fi
+
+  printf '%s\n' "$count"
+  return 0
+}
+
 # Return 0 when exactly one checkbox option is selected.  Print a validation
 # reason on stderr for the caller.
 alignment_validate_checkbox() { # <file> <question-number>

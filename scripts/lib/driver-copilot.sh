@@ -155,6 +155,18 @@ driver_copilot_run_agent() {
   local allow_tools
   allow_tools="$(driver_copilot_allow_tools "$mode")" || return 1
 
+  local align_spec=""
+  if [ "$agent" = "sdd-align" ]; then
+    align_spec="$(printf '%s' "$prompt" | sed -n 's/^.*[Ss]pec:[[:space:]]*//p')"
+    if [ -n "$align_spec" ]; then
+      export SDD_ALIGN_SPEC="$align_spec"
+    else
+      unset SDD_ALIGN_SPEC
+    fi
+  else
+    unset SDD_ALIGN_SPEC
+  fi
+
   driver_copilot_warn_drift
   driver_copilot_expand_deny_list || return 1
 
@@ -195,10 +207,16 @@ driver_copilot_run_agent() {
       # `set -o pipefail` (scripts/sdd, sourced into this file) makes the
       # pipeline's status the `copilot` process's status even through `tee`.
       ( cd "$ROOT" && "${cmd[@]}" < /dev/null ) 2>&1 | tee "$RUN_AGENT_OUTPUT"
+      local readonly_status="${PIPESTATUS[0]}"
+      unset SDD_ALIGN_SPEC
+      return "$readonly_status"
       ;;
     *)
       echo "driver-copilot: unknown mode '$mode'" >&2
+      unset SDD_ALIGN_SPEC
       return 1
       ;;
   esac
+
+  unset SDD_ALIGN_SPEC
 }

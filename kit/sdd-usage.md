@@ -449,6 +449,16 @@ and `critique` to `pending`. It does not ask anything in the terminal and does n
 so it runs the same in CI.
 
 **Re-running `align` clears every answer.** Do it only when you want new questions.
+Alignment answers are owned by the user, not by an agent. After the align run, `scripts/sdd` clears
+any checkbox ticks, `Other:` text, and `- **Answer:**` text the agent may have supplied inside the
+Alignment section. Questions and every other section remain unchanged. If anything was cleared,
+the command prints a warning with the number of changed answer items and continues; it does not
+fail or ask the agent to run again.
+
+While `sdd align` runs, a cleanup hook also removes pre-filled answers after each Edit or Write.
+On Claude Code this hook belongs to the `sdd-align` agent and is therefore inactive outside that
+agent. On Copilot CLI `setup-user` installs the hook in the project plugin and scopes it to the
+exact spec passed to `sdd-align`.
 
 ### 5. Answer, then close alignment — `align-resolve`
 
@@ -763,6 +773,9 @@ comes from the driver's `--model` flag, never from the agent file.
 | `sdd-implement` | `implement` | `sonnet` | `auto` | `SDD_MODEL_IMPLEMENT` | Read, Grep, Glob, Edit, Write, Bash | full |
 | `kotlin-ktlint` | `fix-ktlint` | `haiku` | `auto` | `SDD_MODEL_KTLINT` | Read, Grep, Glob, Edit | edit |
 
+The `sdd-align` agent has a cleanup-only post-tool hook for Edit and Write. It clears pre-filled
+alignment answers immediately after an edit; it does not block tools or give model feedback.
+
 A set `SDD_MODEL_*` wins on whichever backend runs. On Claude Code use an alias (`opus`, `sonnet`,
 `haiku`) or a full Claude model ID.
 
@@ -801,6 +814,11 @@ command in your deny list. File entries are not passed as flags: Copilot's `--de
 rule for reading a path, and the `read(**/…)` flags SDD 0.3 and earlier passed made Copilot refuse
 ordinary reads too. The deny hook covers them instead.
 Agent runs never read from your terminal: their standard input is closed.
+
+Alignment cleanup is also covered by a post-tool hook. On Claude Code, the project must trust the
+workspace for the `sdd-align` agent hook to load as configured. Outside `sdd-align`, the Claude
+hook is absent. On Copilot CLI, `setup-user` writes the post-tool entry and `scripts/sdd` exports
+the exact align spec; this hook does not run for `sdd-refine` or a spec outside that align run.
 
 ## Updating the kit
 
@@ -920,3 +938,9 @@ when it is needed.
   requires `VERIFY: PASS`.
 - `critique` hardens what is written; it cannot tell you the feature is the wrong thing to build.
 - Changes to CLAUDE.md need team approval, unless it is a solo project.
+- Claude Code's `sdd-align` post-tool hook is a project-trust feature: trust the project as described
+  in [Claude Code CLI](#3-claude-code-cli). The hook is inactive for hand-opened or unrelated
+  sessions.
+- Interactive Copilot CLI sessions do not load this project plugin and have no agent-name payload,
+  so they cannot receive the scoped `sdd-align` cleanup hook. Alignment answers are therefore
+  guaranteed to be cleaned only for align runs started by `scripts/sdd`.
