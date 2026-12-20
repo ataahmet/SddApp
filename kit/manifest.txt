@@ -12,6 +12,8 @@ scripts/lib/alignment.sh
 scripts/lib/deny-list.default.txt
 scripts/lib/driver-claude.sh
 scripts/lib/driver-copilot.sh
+scripts/lib/cli-messages.sh
+scripts/lib/align-clear-hook.sh
 scripts/sdd
 specs/templates/bug.md
 specs/templates/feature.md
