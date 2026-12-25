@@ -6,6 +6,11 @@
 # decision. Otherwise it prints nothing and Claude's normal permission flow
 # decides. It exits 0 either way.
 #
+# A denial also carries "continue": false, which stops the session, and is
+# appended to $SDD_DENIAL_RECORD when 'sdd implement' exports one: one JSON
+# object per line, {"entry":"<deny-list entry>"}. The call stays denied even if
+# that write fails.
+#
 # Matching:
 #   - one-word entries (".env", "*.jks") are compared, as shell globs, with the
 #     last path component of every path-like token in the call's arguments.
@@ -30,11 +35,21 @@ if [ ! -f "$list" ]; then
   exit 0
 fi
 
+record_denial() { # <entry>
+  local line
+  [ -n "${SDD_DENIAL_RECORD:-}" ] || return 0
+  line="$(jq -cn --arg entry "$1" '{entry: $entry}' 2>/dev/null)" \
+    || line="{\"entry\":\"$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')\"}"
+  { printf '%s\n' "$line" >> "$SDD_DENIAL_RECORD"; } 2>/dev/null \
+    || echo "sdd-deny hook: cannot write the denial record $SDD_DENIAL_RECORD" >&2
+}
+
 deny() { # <entry>
   local reason
+  record_denial "$1"
   # shellcheck disable=SC1003 # deletes '"' and '\' so the reason stays valid JSON
   reason="$(printf '%s' "$1" | tr -d '"\\')"
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Blocked by the SDD deny list (%s)"}}\n' "$reason"
+  printf '{"continue":false,"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Blocked by the SDD deny list (%s)"}}\n' "$reason"
   exit 0
 }
 

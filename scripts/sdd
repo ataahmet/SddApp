@@ -957,6 +957,144 @@ cmd_start() {
   echo "✓ status: active, branch: $branch written."
 }
 
+###############################################################################
+# Denial record (Claude backend): a denied call stops 'sdd implement'
+###############################################################################
+# claude-deny-hook.sh appends every denial to $SDD_DENIAL_RECORD, a file that is
+# new for each run. A refusal by permissions.deny leaves no line there, so it is
+# read from Claude's JSON result (driver-claude.sh, $RUN_AGENT_RESULT). The two
+# decide whether the next task starts; the agent's report, the task's checkbox
+# and the CLI's exit status do not.
+
+denial_record_create() {
+  local tmp
+  # The suffix is added afterwards: BSD mktemp only fills in trailing X's.
+  if ! { tmp="$(mktemp "$SDD_DIR/.claude-denial-record.XXXXXX")" && mv "$tmp" "$tmp.jsonl"; }; then
+    echo "✗ Cannot create the denial record under sddapp/; no task is started." >&2
+    return 1
+  fi
+  export SDD_DENIAL_RECORD="$tmp.jsonl"
+}
+
+# The deny-list entry the hook finds in a call ({"tool_name":…,"tool_input":…}),
+# or nothing. The hook does the matching, so naming follows its rules.
+denial_hook_entry() { # <call-json>
+  local found
+  found="$(mktemp)"
+  printf '%s' "$1" \
+    | SDD_DENY_LIST="$SDD_DENY_LIST" SDD_DENIAL_RECORD="$found" "$CLAUDE_HOOK_SRC" >/dev/null 2>&1 || true
+  jq -r '.entry' "$found" 2>/dev/null || true
+  rm -f "$found"
+}
+
+# The name of one refused call: its deny-list entry, else the refusal itself.
+denial_entry_for_call() { # <permission_denials item>
+  local entry segment
+  entry="$(denial_hook_entry "$1")"
+  if [ -z "$entry" ]; then
+    # permissions.deny also refuses a listed command inside a compound one,
+    # which the hook matches only at the start: try each part on its own.
+    while IFS= read -r segment; do
+      [ -n "$segment" ] || continue
+      entry="$(denial_hook_entry "$(jq -cn --arg c "$segment" '{tool_name: "Bash", tool_input: {command: $c}}')")"
+      [ -z "$entry" ] || break
+    done < <(printf '%s' "$1" \
+      | jq -r 'select(.tool_name == "Bash") | .tool_input.command // empty' | tr ';|&()' '\n\n\n\n\n')
+  fi
+  if [ -z "$entry" ]; then
+    entry="$(printf '%s' "$1" | jq -r '[.tool_name,
+        (.tool_input | objects | .command // .file_path // .notebook_path // .path // .pattern // .url // empty)]
+      | join(" ") | gsub("[\n\r\t]+"; " ")')"
+  fi
+  printf '%s\n' "$entry"
+}
+
+# Every distinct denied entry of one task session, once each, first seen first.
+# The result lists all refused calls in order (hook and permissions.deny alike);
+# the record adds any hook denial the result does not carry.
+denial_entries() { # <record> <result-file>
+  local record="$1" result="$2" calls="" call entries
+  local final='(if type == "array" then map(select(.type? == "result")) | last else . end)'
+  if [ -n "$result" ]; then
+    if ! calls="$(jq -c "$final | if .type? == \"result\" then .permission_denials[]? else error(\"no result\") end" "$result" 2>/dev/null)" \
+       || [ ! -s "$result" ]; then
+      calls=""
+      echo "⚠ No JSON result from Claude; permissions.deny refusals could not be checked." >&2
+    fi
+  fi
+  # A record line that is not the JSON the hook writes still counts as a denial.
+  # (No comments inside $(...): bash 3.2 reads quotes in them.)
+  entries="$({
+    while IFS= read -r call; do
+      [ -z "$call" ] || denial_entry_for_call "$call"
+    done <<< "$calls"
+    [ ! -s "$record" ] || jq -rR '(fromjson? | .entry) // .' "$record"
+  } | awk 'NF && !seen[$0]++')" || true
+  if [ -z "$entries" ] && [ -s "$record" ]; then entries="(unreadable denial record)"; fi
+  printf '%s' "$entries"
+}
+
+# The checkbox ('[ ]', '[]', '[x]', '[X]') of each line that belongs to <task>.
+task_checkboxes() { # <spec> <task>
+  { grep -E "^[[:space:]]*-[[:space:]]*\[[ xX]?\][[:space:]]*$2([^0-9]|\$)" "$1" || true; } \
+    | sed -E 's/^[[:space:]]*-[[:space:]]*(\[[ xX]?\]).*/\1/'
+}
+
+# Puts <task>'s checkboxes back as task_checkboxes saw them; nothing else changes.
+restore_task_checkboxes() { # <spec> <task> <saved>
+  local tmp
+  [ -n "$3" ] || return 0
+  tmp="$(mktemp)"
+  SAVED="$3" awk -v task="$2" '
+    BEGIN { n = split(ENVIRON["SAVED"], saved, "\n") }
+    $0 ~ ("^[[:space:]]*-[[:space:]]*\\[[ xX]?\\][[:space:]]*" task "([^0-9]|$)") && i < n {
+      sub(/\[[ xX]?\]/, saved[++i])
+    }
+    { print }
+  ' "$1" > "$tmp"
+  cmp -s "$tmp" "$1" || cat "$tmp" > "$1"
+  rm -f "$tmp"
+}
+
+# run_task, refused without a writable record and followed by a check for
+# denials. Exits on either, so no caller can go on to the next task.
+run_guarded_task() { # <spec> <task> [later-task...]
+  local spec="$1" task="$2" record="${SDD_DENIAL_RECORD:-}" boxes entries
+  shift 2
+  if [ -z "$record" ]; then # not the Claude backend
+    run_task "$spec" "$task"
+    return
+  fi
+  if [ ! -f "$record" ] || [ ! -w "$record" ]; then
+    echo "✗ The denial record is missing or not writable ($record); $task is not started." >&2
+    exit 1
+  fi
+  boxes="$(task_checkboxes "$spec" "$task")"
+  RUN_AGENT_RESULT=""
+  RUN_AGENT_JSON=1 run_task "$spec" "$task"
+  entries="$(denial_entries "$record" "$RUN_AGENT_RESULT")"
+  [ -z "$RUN_AGENT_RESULT" ] || rm -f "$RUN_AGENT_RESULT"
+  [ -n "$entries" ] || return 0
+
+  restore_task_checkboxes "$spec" "$task" "$boxes"
+  # Keep what was found for inspection, permissions.deny refusals included.
+  { printf '%s\n' "$entries" | jq -cR '{entry: .}' > "$record"; } 2>/dev/null \
+    || echo "⚠ Cannot update the denial record." >&2
+  {
+    echo "✗ A call was denied during $task; no further task is started."
+    echo "  Denied:"
+    printf '%s\n' "$entries" | sed 's/^/    - /'
+    echo "  Tasks not run: ${*:-none}"
+    echo "  Denial record: ${record#"$ROOT"/}"
+  } >&2
+  exit 1
+}
+
+# Removes the record of a run that completed with no denial.
+denial_record_remove() {
+  [ -z "${SDD_DENIAL_RECORD:-}" ] || rm -f "$SDD_DENIAL_RECORD"
+}
+
 cmd_implement() {
   local spec="$1" task="${2:-}"
   [ -f "$spec" ] || { echo "Spec not found: $spec"; exit 1; }
@@ -970,10 +1108,19 @@ cmd_implement() {
   require_alignment_resolved "$spec" || exit 1
   require_critique_converged "$spec" || exit 1
   require_verify_passed "$spec" || exit 1
-  resolve_agent_backend >/dev/null || exit 1
+  local backend
+  backend="$(resolve_agent_backend)" || exit 1
+  unset SDD_DENIAL_RECORD # never reuse another run's record
+  # Without jq the hook scans the raw input, and a false match would end the run.
+  if [ "$backend" = "claude" ] && ! command -v jq >/dev/null 2>&1; then
+    echo "✗ 'sdd implement' with Claude Code needs jq. Install jq, then run it again." >&2
+    exit 1
+  fi
 
   if [ -n "$task" ]; then
-    run_task "$spec" "$task"
+    if [ "$backend" = "claude" ]; then denial_record_create || exit 1; fi
+    run_guarded_task "$spec" "$task"
+    denial_record_remove
     return
   fi
 
@@ -991,10 +1138,15 @@ cmd_implement() {
   echo "→ No task specified; open tasks will be implemented in order: $(echo "$open" | tr '\n' ' ')"
   # A word loop, not 'while read … <<< $open': nothing here reads stdin, so an
   # agent can never swallow the rest of the list (task ids contain no spaces).
+  if [ "$backend" = "claude" ]; then denial_record_create || exit 1; fi
+  # shellcheck disable=SC2086 # task ids, split on purpose
+  set -- $open
   for t in $open; do
+    shift # "$@" is now the tasks after $t
     echo "════════════════════════════════════════"
-    run_task "$spec" "$t"
+    run_guarded_task "$spec" "$t" "$@"
   done
+  denial_record_remove
   echo "════════════════════════════════════════"
   local left
   left="$(list_open_tasks "$spec")"
