@@ -6,6 +6,7 @@ SDD-README.md
 .claude/settings.json
 .github/agents/
 .github/copilot-instructions.md
+scripts/lib/claude-deny-hook.sh
 scripts/lib/copilot-deny-hook.sh
 scripts/lib/critique.sh
 scripts/lib/alignment.sh

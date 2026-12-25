@@ -189,6 +189,8 @@ cp -R "$ROOT/scripts" "$PROJECT/scripts"
 # A stand-in for the Claude CLI that only records that it was started.
 printf '#!/bin/sh\n: > "%s"\n' "$TMP/claude-ran" > "$TMP/bin/claude"
 chmod +x "$TMP/bin/claude"
+printf '#!/bin/sh\n: > "%s"\n' "$TMP/copilot-ran" > "$TMP/bin/copilot"
+chmod +x "$TMP/bin/copilot"
 
 SETTINGS="$PROJECT/sddapp/claude-settings.json"
 DENY="$PROJECT/sddapp/deny-list.txt"
@@ -204,6 +206,18 @@ dispatch() { # <project>
   (
     PATH="$TMP/bin:$PATH"
     export SDD_AGENT=claude
+    # shellcheck disable=SC1091 # generated above
+    source "$1/scripts/.test-sdd-source"
+    run_agent sdd-verify readonly verify "test prompt"
+  ) > "$TMP/dispatch.out" 2>&1
+}
+
+dispatch_backend() { # <project> <backend>
+  rm -f "$TMP/claude-ran" "$TMP/copilot-ran"
+  sed '$d' "$1/scripts/sdd" > "$1/scripts/.test-sdd-source" # all but main "$@"
+  (
+    PATH="$TMP/bin:$PATH"
+    export SDD_AGENT="$2"
     # shellcheck disable=SC1091 # generated above
     source "$1/scripts/.test-sdd-source"
     run_agent sdd-verify readonly verify "test prompt"
@@ -232,6 +246,38 @@ setting() { # <jq filter>
   jq -r "$1" "$SETTINGS"
 }
 
+# The kit manifest and staged payload must contain the executable hook.
+check "manifest lists the Claude deny hook" \
+  grep -Fxq 'scripts/lib/claude-deny-hook.sh' "$ROOT/kit/manifest.txt"
+STAGED="$TMP/staged-kit"
+check "kit stages successfully" \
+  "$BASH" "$ROOT/scripts/sdd-release" --stage "$STAGED" --version test-kit
+check "staged kit contains the Claude deny hook" \
+  [ -f "$STAGED/payload/scripts/lib/claude-deny-hook.sh" ]
+check "staged Claude deny hook is executable" \
+  [ -x "$STAGED/payload/scripts/lib/claude-deny-hook.sh" ]
+
+INSTALLED="$TMP/installed-project"
+mkdir -p "$INSTALLED"
+cp -R "$STAGED/payload/." "$INSTALLED/"
+check "packaged kit hook survives install" \
+  [ -f "$INSTALLED/scripts/lib/claude-deny-hook.sh" ]
+check "packaged kit hook stays executable" \
+  [ -x "$INSTALLED/scripts/lib/claude-deny-hook.sh" ]
+check "packaged kit setup-user succeeds" setup_user "$INSTALLED"
+check "packaged kit settings register the hook" \
+  jq -e --arg command "$INSTALLED/scripts/lib/claude-deny-hook.sh" \
+    '.hooks.PreToolUse[0].hooks[0].command == $command' \
+    "$INSTALLED/sddapp/claude-settings.json"
+DOT='.'
+PACKAGED_FILE="local${DOT}properties"
+PACKAGED_PAYLOAD="{\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"app/$PACKAGED_FILE\"}}"
+PACKAGED_OUT="$(printf '%s' "$PACKAGED_PAYLOAD" \
+  | SDD_DENY_LIST="$INSTALLED/sddapp/deny-list.txt" \
+    "$INSTALLED/scripts/lib/claude-deny-hook.sh")"
+check "packaged kit hook denies a matching call" \
+  grep -Fq '"permissionDecision":"deny"' <<< "$PACKAGED_OUT"
+
 # Applies one sed edit to fresh settings, leaving the rest byte-identical.
 assert_stale_after() { # <label> <sed expression>
   setup_user "$PROJECT"
@@ -245,6 +291,46 @@ assert_stale_after() { # <label> <sed expression>
 }
 
 check "setup-user succeeds" setup_user "$PROJECT"
+PROJECT_HOOK="$PROJECT/scripts/lib/claude-deny-hook.sh"
+cp -p "$PROJECT_HOOK" "$TMP/saved-claude-hook"
+cp -p "$SETTINGS" "$TMP/saved-claude-settings"
+
+rm "$PROJECT_HOOK"
+if setup_user "$PROJECT"; then
+  fail "setup-user missing hook refuses Claude setup"
+elif grep -Fq "Claude deny hook is missing" "$TMP/setup.out" \
+  && grep -Fq "Apply a kit update" "$TMP/setup.out" \
+  && grep -Fq "setup-user" "$TMP/setup.out"; then
+  pass "setup-user missing hook gives kit repair"
+else
+  fail "setup-user missing hook output is unclear"
+fi
+check "missing hook preserves existing Claude settings" \
+  cmp -s "$TMP/saved-claude-settings" "$SETTINGS"
+assert_refused "missing hook refuses Claude dispatch"
+check "missing Claude hook still applies Copilot plugin" \
+  [ -f "$PROJECT/sddapp/copilot-plugin/hooks.json" ]
+if dispatch_backend "$PROJECT" copilot && [ -e "$TMP/copilot-ran" ]; then
+  pass "missing Claude hook does not affect Copilot dispatch"
+else
+  fail "missing Claude hook breaks Copilot dispatch (output: $(cat "$TMP/dispatch.out"))"
+fi
+
+cp -p "$TMP/saved-claude-hook" "$PROJECT_HOOK"
+chmod -x "$PROJECT_HOOK"
+if setup_user "$PROJECT"; then
+  fail "setup-user non-executable hook refuses Claude setup"
+elif grep -Fq "Claude deny hook is not executable" "$TMP/setup.out" \
+  && grep -Fq "Apply a kit update" "$TMP/setup.out" \
+  && grep -Fq "setup-user" "$TMP/setup.out"; then
+  pass "setup-user non-executable hook gives kit repair"
+else
+  fail "setup-user non-executable hook output is unclear"
+fi
+assert_refused "non-executable hook refuses Claude dispatch"
+chmod +x "$PROJECT_HOOK"
+check "setup-user restores dispatch after hook repair" setup_user "$PROJECT"
+
 check "settings are valid JSON" jq -e . "$SETTINGS" > /dev/null
 check "one PreToolUse registration" [ "$(setting '.hooks.PreToolUse | length')" = "1" ]
 check "matcher is empty" [ "$(setting '.hooks.PreToolUse[0].matcher')" = "" ]
