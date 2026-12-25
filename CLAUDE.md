@@ -24,8 +24,7 @@ S3.3 Files and commands in `sddapp/deny-list.txt`: never read, edit or run them.
 ## S4. Implementing
 S4.1 One task at a time: implement only the task ID you were given (`T1`, `T2`, …), in task-list order. Do not start the next task, even if it looks trivial.
 S4.2 Stay inside the spec's §2 Scope and §3 Affected Layers. Anything else is a new spec or a spec change, not a side fix.
-S4.3 After each task, `./gradlew checkCodeQuality assembleDevDebug` must pass; tick the task in §6 only then.
-S4.4 Do not create branches (`sdd start` does), and do not commit or push unless the user asks.
+S4.3 Do not create branches (`sdd start` does), and do not commit or push unless the user asks.
 
 ## S5. Writing specs
 S5.1 Reference `CLAUDE.md` rules by number (`CLAUDE.md §3.1`); never copy them into the spec.

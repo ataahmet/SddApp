@@ -469,7 +469,6 @@ run_agent() {
   local backend model
   backend="$(resolve_agent_backend)" || return 1
   model="$(model_for_role "$role" "$backend")" || return 1
-  warn_user_deny_stale "$backend"
   case "$backend" in
     claude)
       driver_claude_run_agent "$agent" "$mode" "$model" "$prompt"
@@ -620,7 +619,9 @@ cmd_sync_agents() {
 # each backend takes for the runs scripts/sdd starts:
 #
 #   sddapp/deny-list.txt            the list (the user's; never overwritten)
-#   sddapp/claude-settings.json     Claude Code: {"permissions":{"deny":[...]}},
+#   sddapp/claude-settings.json     Claude Code: permissions.deny rules and a
+#                                   PreToolUse hook (scripts/lib/claude-deny-hook.sh)
+#                                   that reads the list on every tool call;
 #                                   passed to every run as --settings
 #   sddapp/copilot-plugin/          Copilot CLI: a plugin whose preToolUse hook
 #     plugin.json, hooks.json       (scripts/lib/copilot-deny-hook.sh) reads the
@@ -639,6 +640,7 @@ SDD_DENY_LIST_DEFAULT="$ROOT/scripts/lib/deny-list.default.txt"
 SDD_CLAUDE_SETTINGS="$SDD_DIR/claude-settings.json"
 SDD_COPILOT_PLUGIN="$SDD_DIR/copilot-plugin"
 COPILOT_HOOK_SRC="$ROOT/scripts/lib/copilot-deny-hook.sh"
+CLAUDE_HOOK_SRC="$ROOT/scripts/lib/claude-deny-hook.sh"
 
 # The list's entries, one per line: comments and blank lines dropped, ends trimmed.
 deny_entries() {
@@ -661,18 +663,25 @@ deny_entry_to_claude() { # <entry>
   esac
 }
 
+# What sddapp/claude-settings.json must hold for the current list and project
+# path. %q leaves an ordinary path as it is and escapes spaces and the like,
+# because Claude Code runs the hook command through a shell.
+claude_settings_json() {
+  local e first=1
+  printf '{\n  "permissions": {\n    "deny": ['
+  while IFS= read -r e; do
+    [ "$first" -eq 1 ] && first=0 || printf ','
+    printf '\n      %s' "$(json_str "$(deny_entry_to_claude "$e")")"
+  done < <(deny_entries)
+  printf '\n    ]\n  },\n  "env": {\n    "SDD_DENY_LIST": %s\n  },\n' "$(json_str "$SDD_DENY_LIST")"
+  printf '  "hooks": {\n    "PreToolUse": [\n      {\n        "matcher": "",\n        "hooks": [\n          {\n            "type": "command",\n            "command": %s,\n            "timeout": 10\n          }\n        ]\n      }\n    ]\n  }\n}\n' \
+    "$(json_str "$(printf '%q' "$CLAUDE_HOOK_SRC")")"
+}
+
 # Writes sddapp/claude-settings.json from the list. The file is generated:
 # scripts/sdd owns it and rewrites it whole.
 claude_write_settings() {
-  local e first=1
-  {
-    printf '{\n  "permissions": {\n    "deny": ['
-    while IFS= read -r e; do
-      [ "$first" -eq 1 ] && first=0 || printf ','
-      printf '\n      %s' "$(json_str "$(deny_entry_to_claude "$e")")"
-    done < <(deny_entries)
-    printf '\n    ]\n  }\n}\n'
-  } > "$SDD_CLAUDE_SETTINGS"
+  claude_settings_json > "$SDD_CLAUDE_SETTINGS"
   echo "✓ Claude Code: ${SDD_CLAUDE_SETTINGS#"$ROOT"/} — passed to every run as --settings"
 }
 
@@ -697,8 +706,14 @@ require_user_deny() { # <backend>
   fi
   case "$1" in
     claude)
-      [ -f "$SDD_CLAUDE_SETTINGS" ] && return 0
-      echo "✗ The deny list is not applied for Claude Code yet (sddapp/claude-settings.json). Run: ./scripts/sdd setup-user" >&2
+      # Stale: the list is newer than the settings, or the file is not what
+      # setup-user would write now (no hook, old rules, moved project).
+      if [ -f "$SDD_CLAUDE_SETTINGS" ] \
+         && [ ! "$SDD_DENY_LIST" -nt "$SDD_CLAUDE_SETTINGS" ] \
+         && claude_settings_json | cmp -s - "$SDD_CLAUDE_SETTINGS"; then
+        return 0
+      fi
+      echo "✗ The deny list is not applied for Claude Code yet, or its settings are out of date (sddapp/claude-settings.json). Run: ./scripts/sdd setup-user" >&2
       ;;
     copilot)
       # hooks.json names the hook by absolute path: a moved project needs a re-run.
@@ -710,18 +725,6 @@ require_user_deny() { # <backend>
       ;;
   esac
   return 1
-}
-
-# Called from run_agent, once per command: warns when the list changed after
-# the last setup-user. (Copilot's hook reads the list on every call, so only
-# Claude Code's generated settings can lag behind it.)
-USER_DENY_WARNED=0
-warn_user_deny_stale() { # <backend>
-  [ "$USER_DENY_WARNED" -eq 0 ] || return 0
-  USER_DENY_WARNED=1
-  if [ "$1" = "claude" ] && [ "$SDD_DENY_LIST" -nt "$SDD_CLAUDE_SETTINGS" ]; then
-    echo "⚠ sddapp/deny-list.txt changed after the last 'sdd setup-user'; Claude Code still gets the old rules. Run: ./scripts/sdd setup-user" >&2
-  fi
 }
 
 # setup-user: creates sddapp/deny-list.txt with the defaults if there is none,
