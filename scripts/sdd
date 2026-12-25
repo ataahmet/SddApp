@@ -697,15 +697,29 @@ copilot_write_plugin() {
   echo "✓ Copilot CLI: ${SDD_COPILOT_PLUGIN#"$ROOT"/}/ — passed to every run as --plugin-dir"
 }
 
+# Claude-only integrity check. Copilot setup and dispatch must not call this.
+require_claude_deny_hook() {
+  if [ ! -f "$CLAUDE_HOOK_SRC" ]; then
+    echo "✗ Claude deny hook is missing: scripts/lib/claude-deny-hook.sh. Apply a kit update or reinstall the project from the current kit, then run ./scripts/sdd setup-user again." >&2
+    return 1
+  fi
+  if [ ! -x "$CLAUDE_HOOK_SRC" ]; then
+    echo "✗ Claude deny hook is not executable: scripts/lib/claude-deny-hook.sh. Apply a kit update or reinstall the project from the current kit, then run ./scripts/sdd setup-user again." >&2
+    return 1
+  fi
+  return 0
+}
+
 # Called before any agent runs (from resolve_agent_backend): refuses to start
 # a backend the project's deny list has not been applied to.
 require_user_deny() { # <backend>
-  if [ ! -f "$SDD_DENY_LIST" ]; then
-    echo "✗ No deny list at sddapp/deny-list.txt. Required: ./scripts/sdd setup-user (it creates the list with default entries; fill it in, then run it again)" >&2
-    return 1
-  fi
   case "$1" in
     claude)
+      require_claude_deny_hook || return 1
+      if [ ! -f "$SDD_DENY_LIST" ]; then
+        echo "✗ No deny list at sddapp/deny-list.txt. Required: ./scripts/sdd setup-user (it creates the list with default entries; fill it in, then run it again)" >&2
+        return 1
+      fi
       # Stale: the list is newer than the settings, or the file is not what
       # setup-user would write now (no hook, old rules, moved project).
       if [ -f "$SDD_CLAUDE_SETTINGS" ] \
@@ -716,6 +730,10 @@ require_user_deny() { # <backend>
       echo "✗ The deny list is not applied for Claude Code yet, or its settings are out of date (sddapp/claude-settings.json). Run: ./scripts/sdd setup-user" >&2
       ;;
     copilot)
+      if [ ! -f "$SDD_DENY_LIST" ]; then
+        echo "✗ No deny list at sddapp/deny-list.txt. Required: ./scripts/sdd setup-user (it creates the list with default entries; fill it in, then run it again)" >&2
+        return 1
+      fi
       # hooks.json names the hook by absolute path: a moved project needs a re-run.
       if [ -f "$SDD_COPILOT_PLUGIN/plugin.json" ] \
          && grep -qF "$(json_str "bash $(printf '%q' "$COPILOT_HOOK_SRC")")" "$SDD_COPILOT_PLUGIN/hooks.json" 2>/dev/null; then
@@ -744,7 +762,12 @@ cmd_setup_user() {
   [ "$n" -gt 0 ] || { echo "✗ sddapp/deny-list.txt has no entries." >&2; exit 1; }
   echo "→ Applying $n entr$( [ "$n" -eq 1 ] && echo y || echo ies) from sddapp/deny-list.txt"
 
-  claude_write_settings
+  local claude_setup_ok=1
+  if require_claude_deny_hook; then
+    claude_write_settings
+  else
+    claude_setup_ok=0
+  fi
   copilot_write_plugin
 
   if ! git -C "$ROOT" check-ignore -q "$SDD_DENY_LIST" 2>/dev/null; then
@@ -763,6 +786,7 @@ cmd_setup_user() {
   else
     echo "Edit sddapp/deny-list.txt any time, then run ./scripts/sdd setup-user again."
   fi
+  [ "$claude_setup_ok" -eq 1 ]
 }
 
 ###############################################################################
