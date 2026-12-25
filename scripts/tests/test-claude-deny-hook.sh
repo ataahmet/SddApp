@@ -13,6 +13,9 @@ FAIL=0
 
 trap 'rm -rf "$TMP"' EXIT
 
+# Run from inside 'sdd implement', the fixture denials must not reach its record.
+unset SDD_DENIAL_RECORD
+
 fail() {
   echo "FAIL: $1" >&2
   FAIL=$((FAIL + 1))
@@ -67,7 +70,7 @@ run_hook() { # <payload> [deny-list]
 # Exit 0, nothing on stderr, and stdout is exactly the contract's denial JSON.
 assert_denied() { # <label> <entry> <payload> [deny-list]
   run_hook "$3" "${4:-$LIST}"
-  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Blocked by the SDD deny list (%s)"}}\n' "$2" > "$TMP/expected"
+  printf '{"continue":false,"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Blocked by the SDD deny list (%s)"}}\n' "$2" > "$TMP/expected"
   if [ "$STATUS" -eq 0 ] && [ ! -s "$TMP/err" ] && cmp -s "$TMP/expected" "$TMP/out"; then
     pass "$1"
   else
@@ -178,6 +181,41 @@ assert_denied "without jq a shell entry matches anywhere" "git push --force" \
 assert_allowed "without jq an unlisted call is allowed" \
   '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}'
 HOOK_PATH="$PATH"
+
+# --- Run record ($SDD_DENIAL_RECORD) -----------------------------------------
+RECORD="$TMP/record.jsonl"
+: > "$RECORD"
+export SDD_DENIAL_RECORD="$RECORD"
+assert_allowed "allowed call with a record" \
+  '{"tool_name":"Read","tool_input":{"file_path":"README.md"}}'
+check "allowed call records nothing" [ ! -s "$RECORD" ]
+assert_denied "denial with a record" ".env" \
+  '{"tool_name":"Read","tool_input":{"file_path":"a/.env"}}'
+assert_denied "second denial with a record" "git push --force" \
+  '{"tool_name":"Bash","tool_input":{"command":"git push --force"}}'
+printf '%s\n' '{"entry":".env"}' '{"entry":"git push --force"}' > "$TMP/expected-record"
+check "record has one line per denial, in order" cmp -s "$TMP/expected-record" "$RECORD"
+: > "$RECORD"
+assert_denied "denial of an entry with quotes" 'say ab' \
+  '{"tool_name":"Bash","tool_input":{"command":"say \"a\\b\""}}' "$TMP/quoted-list"
+check "record keeps the exact entry" \
+  [ "$(jq -r '.entry' "$RECORD")" = 'say "a\b"' ]
+
+: > "$RECORD"
+HOOK_PATH="$TMP/no-jq"
+assert_denied "without jq a denial is still denied with a record" ".env" \
+  '{"tool_name":"Read","tool_input":{"file_path":"a/.env"}}'
+check "without jq the denial is recorded" [ "$(cat "$RECORD")" = '{"entry":".env"}' ]
+HOOK_PATH="$PATH"
+
+# A directory cannot be appended to, whoever runs the test.
+export SDD_DENIAL_RECORD="$TMP"
+run_hook '{"tool_name":"Read","tool_input":{"file_path":"a/.env"}}'
+check "unwritable record: exits 0" [ "$STATUS" -eq 0 ]
+check "unwritable record: still denies" grep -Fq '"permissionDecision":"deny"' "$TMP/out"
+check "unwritable record: stops the session" grep -Fq '"continue":false' "$TMP/out"
+check "unwritable record: warns on stderr" grep -Fq "cannot write the denial record" "$TMP/err"
+unset SDD_DENIAL_RECORD
 
 ###############################################################################
 # Settings generation and dispatch checks (need jq to read the settings)

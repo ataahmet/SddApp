@@ -24,7 +24,11 @@ driver_claude_available() {
 #              e.g. the sdd-refine report in the critique loop; the exit status
 #              is still swallowed, as for a plain edit run)
 #           full      → --permission-mode bypassPermissions
-#           readonly  → --permission-mode dontAsk --allowedTools "Task,Read,Grep,Glob"
+#             (when RUN_AGENT_JSON=1, adds --output-format json, keeps the result
+#              in the file $RUN_AGENT_RESULT for the caller, which removes it,
+#              and prints only the report; used by 'sdd implement' to see
+#              permissions.deny refusals)
+#           readonly → --permission-mode dontAsk --allowedTools "Task,Read,Grep,Glob"
 #             (also tees combined stdout/stderr into $RUN_AGENT_OUTPUT for
 #              verdict parsing by the caller, e.g. cmd_verify)
 #   Every invocation passes --settings "$SDD_CLAUDE_SETTINGS" (sddapp/claude-settings.json,
@@ -52,10 +56,22 @@ driver_claude_run_agent() {
       fi
       ;;
     full)
-      ( cd "$ROOT" && claude -p "$prompt" \
-        --model "$model" \
-        --settings "$SDD_CLAUDE_SETTINGS" \
-        --permission-mode bypassPermissions < /dev/null ) || true
+      if [ "${RUN_AGENT_JSON:-0}" = "1" ]; then
+        RUN_AGENT_RESULT="$(mktemp)"
+        ( cd "$ROOT" && claude -p "$prompt" \
+          --model "$model" \
+          --settings "$SDD_CLAUDE_SETTINGS" \
+          --permission-mode bypassPermissions \
+          --output-format json < /dev/null ) > "$RUN_AGENT_RESULT" || true
+        # The report, as plain text output would show it; anything else as is.
+        jq -r '(if type == "array" then map(select(.type? == "result")) | last else . end)
+          | .result // empty' "$RUN_AGENT_RESULT" 2>/dev/null || cat "$RUN_AGENT_RESULT"
+      else
+        ( cd "$ROOT" && claude -p "$prompt" \
+          --model "$model" \
+          --settings "$SDD_CLAUDE_SETTINGS" \
+          --permission-mode bypassPermissions < /dev/null ) || true
+      fi
       ;;
     readonly)
       RUN_AGENT_OUTPUT="$(mktemp)"
