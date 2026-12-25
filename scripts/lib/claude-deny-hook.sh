@@ -93,7 +93,7 @@ while IFS= read -r entry || [ -n "$entry" ]; do
         pattern="${pattern//\[/\\[}"
         # shellcheck disable=SC2254 # the pattern is a glob on purpose
         case "$command" in
-          $pattern|$pattern[[:space:]]*) deny "$entry" ;;
+          $pattern|${pattern}[[:space:]]*) deny "$entry" ;;
         esac
       else
         case "$payload" in
