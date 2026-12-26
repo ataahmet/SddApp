@@ -250,6 +250,223 @@ assert_file_contains "$spec" "- **Answer:** UI only" "mixed checkbox resolved"
 assert_file_contains "$spec" "- **Answer:** Keep the old format during migration." "mixed legacy retained"
 assert_file_contains "$spec" "- **Answer:** Coordinated" "mixed unindented checkbox resolved"
 
+# alignment_clean / alignment_is_clean fixtures.
+assert_cleans_to() { # <input> <expected> <label>
+  local work="$TMP/clean-work.md"
+  cp "$1" "$work"
+  if alignment_is_clean "$work"; then
+    fail "$3: detected as not clean"
+  else
+    pass "$3: detected as not clean"
+  fi
+  if alignment_clean "$work" && cmp -s "$2" "$work"; then
+    pass "$3: cleaned"
+  else
+    fail "$3: cleaned"
+    diff "$2" "$work" >&2 || true
+  fi
+  if alignment_is_clean "$work" && alignment_clean "$work" && cmp -s "$2" "$work"; then
+    pass "$3: idempotent"
+  else
+    fail "$3: idempotent"
+  fi
+}
+
+# One leftover per case, so alignment_is_clean is checked against each kind.
+assert_line_cleans_to() { # <line> <expected-line> <label>
+  new_spec "$TMP/line.md"
+  cp "$TMP/line.md" "$TMP/line.expected"
+  printf '%s\n' "$1" >> "$TMP/line.md"
+  printf '%s\n' "$2" >> "$TMP/line.expected"
+  assert_cleans_to "$TMP/line.md" "$TMP/line.expected" "$3"
+}
+
+for letter in A B C D; do
+  assert_line_cleans_to "    - [x] $letter) Option" "    - [ ] $letter) Option" "marked option $letter"
+done
+assert_line_cleans_to "- [X] A) Option" "- [ ] A) Option" "capital X mark"
+assert_line_cleans_to "- [x] Other:" "- [ ] Other:" "marked Other"
+assert_line_cleans_to "- [x] Other: Kotest" "- [ ] Other:" "marked Other with text"
+assert_line_cleans_to "- [ ] Other: Kotest" "- [ ] Other:" "unmarked Other with text"
+assert_line_cleans_to "- **Answer:** Unit only" "- **Answer:**" "single-line answer"
+for tag in "(Recommended)" "[preferred]" "(SUGGESTED)" "[Best]"; do
+  assert_line_cleans_to "- [ ] A) Option $tag" "- [ ] A) Option" "trailing tag $tag"
+done
+assert_line_cleans_to "- [ ] B) (best) Option" "- [ ] B) Option" "leading tag"
+assert_line_cleans_to "- [ ] C) One (recommended) two" "- [ ] C) One two" "middle tag"
+assert_line_cleans_to "- [x] D) (Recommended)" "- [ ] D) " "tag that empties an option"
+
+# A tag that empties an option is then reported by the format warning.
+new_spec "$TMP/emptied.md"
+cat >> "$TMP/emptied.md" <<'EOF'
+1. **Question:** Choose one.
+- [ ] A) Alpha
+- [ ] B) Beta
+- [ ] C) Gamma
+- [ ] D) (Recommended)
+- [ ] Other:
+- **Answer:**
+EOF
+alignment_clean "$TMP/emptied.md"
+check_alignment_format "$TMP/emptied.md" > "$TMP/emptied.out"
+assert_file_contains "$TMP/emptied.out" "Q1" "emptied option is reported by the format warning"
+
+# Multi-line text, boundaries and content that must survive.
+cat > "$TMP/multi.md" <<'EOF'
+# Spec (recommended)
+- [x] A) Outside the section (best)
+- **Answer:** outside before
+
+## 9. Open Decisions (Alignment)
+<!-- Format:
+- [x] B) Commented (recommended)
+- **Answer:** commented
+## commented heading
+-->
+<!-- - [x] C) Single-line comment (best) -->
+1. **Question:** Is the (default) recommended?
+- **Answer:** before the options
+  and its continuation
+- [x] A) Keep (default) value
+- [ ] B) The recommended way
+      wrapped (Recommended)
+- [ ] C) Quote `<!--` in text
+- [ ] D) Literal `[x]` mark
+- **Answer:** between the options
+- [x] Other: first line
+  second line
+
+  second paragraph
+- **Answer:** first paragraph
+  still the first
+- a bullet inside the answer
+
+second answer paragraph
+
+2. **Question:** Next? <!-- note -->
+- **Answer:** text <!-- keep me -->
+3. **Question:** Last?
+- **Answer:** text
+<!-- trailing comment -->
+Note after the comment.
+
+## 10. Deviations
+- [x] A) Outside after (recommended)
+- **Answer:** outside after
+EOF
+cat > "$TMP/multi.expected" <<'EOF'
+# Spec (recommended)
+- [x] A) Outside the section (best)
+- **Answer:** outside before
+
+## 9. Open Decisions (Alignment)
+<!-- Format:
+- [x] B) Commented (recommended)
+- **Answer:** commented
+## commented heading
+-->
+<!-- - [x] C) Single-line comment (best) -->
+1. **Question:** Is the (default) recommended?
+- **Answer:**
+- [ ] A) Keep (default) value
+- [ ] B) The recommended way
+      wrapped
+- [ ] C) Quote `<!--` in text
+- [ ] D) Literal `[x]` mark
+- **Answer:**
+- [ ] Other:
+
+- **Answer:**
+
+
+2. **Question:** Next? <!-- note -->
+- **Answer:** <!-- keep me -->
+3. **Question:** Last?
+- **Answer:**
+<!-- trailing comment -->
+Note after the comment.
+
+## 10. Deviations
+- [x] A) Outside after (recommended)
+- **Answer:** outside after
+EOF
+assert_cleans_to "$TMP/multi.md" "$TMP/multi.expected" "multi-line section"
+
+# CRLF endings and a missing final newline are kept.
+printf '## Open Decisions (Alignment)\r\n- [x] A) Alpha\r\n- **Answer:** Alpha\r\nmore' > "$TMP/crlf.md"
+printf '## Open Decisions (Alignment)\r\n- [ ] A) Alpha\r\n- **Answer:**\r\n' > "$TMP/crlf.expected"
+assert_cleans_to "$TMP/crlf.md" "$TMP/crlf.expected" "CRLF with removed last line"
+printf '## Open Decisions (Alignment)\n- [x] A) Alpha' > "$TMP/nonl.md"
+printf '## Open Decisions (Alignment)\n- [ ] A) Alpha' > "$TMP/nonl.expected"
+assert_cleans_to "$TMP/nonl.md" "$TMP/nonl.expected" "no final newline"
+
+# Clean input is left unwritten, including a marker followed only by spaces.
+new_spec "$TMP/clean.md"
+printf -- '- [ ] A) Alpha\n- [ ] Other:  \n- **Answer:** \n\n' >> "$TMP/clean.md"
+cp "$TMP/clean.md" "$TMP/clean.before"
+touch -t 200001010000 "$TMP/clean.md"
+touch -t 200101010000 "$TMP/clean.reference"
+if alignment_is_clean "$TMP/clean.md" && alignment_clean "$TMP/clean.md" &&
+   cmp -s "$TMP/clean.before" "$TMP/clean.md" &&
+   [ "$TMP/clean.reference" -nt "$TMP/clean.md" ]; then
+  pass "clean input is left unwritten"
+else
+  fail "clean input is left unwritten"
+fi
+
+new_spec "$TMP/mode.md"
+echo "- [x] A) Alpha" >> "$TMP/mode.md"
+chmod 640 "$TMP/mode.md"
+if alignment_clean "$TMP/mode.md" && [ "$(ls -l "$TMP/mode.md" | cut -c1-10)" = "-rw-r-----" ]; then
+  pass "file mode preserved"
+else
+  fail "file mode preserved"
+fi
+
+mkdir "$TMP/write-fail"
+new_spec "$TMP/write-fail/spec.md"
+echo "- [x] A) Alpha" >> "$TMP/write-fail/spec.md"
+cp "$TMP/write-fail/spec.md" "$TMP/write-fail.before"
+if (mv() { return 1; }; alignment_clean "$TMP/write-fail/spec.md"); then
+  fail "write failure returns non-zero"
+else
+  pass "write failure returns non-zero"
+fi
+if cmp -s "$TMP/write-fail.before" "$TMP/write-fail/spec.md" &&
+   [ "$(ls -A "$TMP/write-fail")" = "spec.md" ]; then
+  pass "write failure leaves the original and no temp file"
+else
+  fail "write failure leaves the original and no temp file"
+fi
+
+# alignment_hook_target
+mkdir "$TMP/hook" "$TMP/hook/sub"
+: > "$TMP/hook/spec.md"
+: > "$TMP/hook/other.md"
+ln -s "$TMP/hook/spec.md" "$TMP/hook/link.md"
+assert_target() { # <expected: yes|no> <SDD_ALIGN_SPEC> <written-path> <label>
+  local got=no
+  if (ROOT="$TMP/hook"; SDD_ALIGN_SPEC="$2"; alignment_hook_target "$3"); then
+    got=yes
+  fi
+  if [ "$got" = "$1" ]; then
+    pass "$4"
+  else
+    fail "$4"
+  fi
+}
+assert_target no "" "$TMP/hook/spec.md" "hook target: variable empty"
+if (unset SDD_ALIGN_SPEC; alignment_hook_target "$TMP/hook/spec.md"); then
+  fail "hook target: variable unset"
+else
+  pass "hook target: variable unset"
+fi
+assert_target no "$TMP/hook/spec.md" "$TMP/hook/other.md" "hook target: other path"
+assert_target yes "$TMP/hook/spec.md" "$TMP/hook/spec.md" "hook target: matching path"
+assert_target yes "$TMP/hook/spec.md" "" "hook target: empty path"
+assert_target yes "$TMP/hook/spec.md" "sub/../spec.md" "hook target: relative path"
+assert_target yes "$TMP/hook/spec.md" "$TMP/hook/link.md" "hook target: symlink"
+
 echo
 echo "Alignment tests: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

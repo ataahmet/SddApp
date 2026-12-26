@@ -8,6 +8,8 @@ SDD-README.md
 .github/copilot-instructions.md
 scripts/lib/claude-deny-hook.sh
 scripts/lib/copilot-deny-hook.sh
+scripts/lib/claude-align-hook.sh
+scripts/lib/copilot-align-hook.sh
 scripts/lib/critique.sh
 scripts/lib/alignment.sh
 scripts/lib/deny-list.default.txt

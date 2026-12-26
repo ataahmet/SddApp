@@ -261,3 +261,187 @@ alignment_resolve() { # <file>
   mv "$tmp" "$spec" || { rm -f "$tmp"; return 1; }
   return 0
 }
+
+# Print the spec with every selection mark, Other text, answer and preference
+# tag removed from the Alignment section. Read-only.
+_alignment_clean_render() { # <file>
+  local spec="$1"
+  local nonl=0
+  [ -z "$(tail -c 1 "$spec" 2>/dev/null)" ] || nonl=1
+  # LC_ALL=C keeps awk byte-exact, whatever the spec contains.
+  LC_ALL=C awk -v nonl="$nonl" '
+    # Blank out inline code (same length), so a quoted "<!--" opens no comment.
+    function mask(s,   fill, i) {
+      while (match(s, /`[^`]*`/)) {
+        fill=""
+        for (i=0; i<RLENGTH; i++) fill=fill "_"
+        s=substr(s,1,RSTART-1) fill substr(s,RSTART+RLENGTH)
+      }
+      return s
+    }
+    # Split s into seg[1..n]; isc[] marks comments, opens an unclosed one.
+    function split_comments(s,   m, pos, k, e, len) {
+      m=mask(s); n=0; opens=0; pos=1
+      while (pos <= length(s)) {
+        k=index(substr(m,pos), "<!--")
+        if (!k) { seg[++n]=substr(s,pos); isc[n]=0; break }
+        if (k > 1) { seg[++n]=substr(s,pos,k-1); isc[n]=0; pos+=k-1 }
+        e=index(substr(m,pos+4), "-->")
+        if (!e) { seg[++n]=substr(s,pos); isc[n]=1; opens=1; break }
+        len=e+6
+        seg[++n]=substr(s,pos,len); isc[n]=1; pos+=len
+      }
+    }
+    function visible(   i, out) {
+      out=""
+      for (i=1; i<=n; i++) if (!isc[i]) out=out seg[i]
+      return out
+    }
+    # Clear the mark of a leading checkbox only, never a "[x]" in the text.
+    function unmark(s) {
+      if (!match(s, /^[[:space:]]*-[[:space:]]+\[[xX]\]/)) return s
+      return substr(s,1,RLENGTH-2) " ]" substr(s,RLENGTH+1)
+    }
+    function strip_tags(body,   before, after) {
+      while (match(tolower(body), /\([[:space:]]*(recommended|preferred|suggested|best)[[:space:]]*\)|\[[[:space:]]*(recommended|preferred|suggested|best)[[:space:]]*\]/)) {
+        before=substr(body,1,RSTART-1)
+        after=substr(body,RSTART+RLENGTH)
+        if (before ~ /^[[:space:]]*$/) sub(/^[[:space:]]+/, "", after)
+        else sub(/[[:space:]]+$/, "", before)
+        body=before after
+      }
+      return body
+    }
+    # Strip tags outside comments, leaving the first skip characters alone.
+    function untag(skip,   i, out) {
+      out=""
+      for (i=1; i<=n; i++) {
+        if (isc[i]) out=out seg[i]
+        else if (i==1) out=out substr(seg[i],1,skip) strip_tags(substr(seg[i],skip+1))
+        else out=out strip_tags(seg[i])
+      }
+      return out
+    }
+    # Drop the text after marker, keeping any comments that follow it.
+    function truncate(line, marker,   i, j, k, head, rest, kept, text) {
+      head=""
+      for (i=1; i<=n; i++) {
+        k=isc[i] ? 0 : index(seg[i], marker)
+        if (k) break
+        head=head seg[i]
+      }
+      if (i > n) return line
+      head=head substr(seg[i], 1, k+length(marker)-1)
+      rest=substr(seg[i], k+length(marker))
+      text=(rest !~ /^[[:space:]]*$/)
+      kept=""
+      for (j=i+1; j<=n; j++) {
+        if (isc[j]) kept=kept " " seg[j]
+        else if (seg[j] !~ /^[[:space:]]*$/) text=1
+      }
+      return text ? head kept : line
+    }
+    function emit(s) {
+      if (have) printf "%s\n", pending
+      pending=s cr; have=1; lastnr=NR
+    }
+    {
+      line=$0; cr=""
+      if (sub(/\r$/, "", line)) cr="\r"
+    }
+    insec && incmt {
+      k=index(line, "-->")
+      if (k) { split_comments(substr(line,k+3)); incmt=opens }
+      emit(line); next
+    }
+    line ~ /^#{1,6}[[:space:]].*Open Decisions \(Alignment\)/ {
+      insec=1; incmt=0; cont=""; emit(line); next
+    }
+    insec && line ~ /^#{1,6}[[:space:]]/ { insec=0 }
+    !insec { emit(line); next }
+    {
+      split_comments(line)
+      text=visible()
+      comment=0
+      for (i=1; i<=n; i++) if (isc[i]) comment=1
+      if (opens) incmt=1
+
+      if (index(text, "**Question:**")) {
+        cont=""
+      } else if (match(text, /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+[A-D][)][[:space:]]*/)) {
+        skip=RLENGTH
+        seg[1]=unmark(seg[1])
+        line=untag(skip)
+        cont="option"
+      } else if (text ~ /^[[:space:]]*-[[:space:]]+\[[ xX]\][[:space:]]+Other:/) {
+        seg[1]=unmark(seg[1])
+        line=truncate(unmark(line), "Other:")
+        cont="other"
+      } else if (index(text, "**Answer:**")) {
+        line=truncate(line, "**Answer:**")
+        cont="answer"
+      } else if (line ~ /^[[:space:]]*$/) {
+        # A blank line ends an option, but not an answer or an Other text.
+        if (cont=="option") cont=""
+      } else if (cont=="option") {
+        if (text ~ /^[[:space:]]*-[[:space:]]+\[[ xX]\]/) cont=""
+        else line=untag(0)
+        if (comment) cont=""
+      } else if (cont != "") {
+        if (cont=="other" && text ~ /^[[:space:]]*-[[:space:]]+\[[ xX]\]/) cont=""
+        else if (!comment) next
+        else {
+          # Continuation text in front of a comment goes; the comment stays.
+          if (!isc[1] && seg[1] !~ /^[[:space:]]*$/) {
+            line=""
+            for (i=2; i<=n; i++) line=line seg[i]
+          }
+          cont=""
+        }
+      }
+      emit(line)
+    }
+    END {
+      if (have) {
+        printf "%s", pending
+        if (!(nonl && lastnr==NR)) printf "\n"
+      }
+    }
+  ' "$spec"
+}
+
+# Return 0 when alignment_clean would change nothing. Read-only.
+alignment_is_clean() { # <file>
+  local spec="$1"
+  [ -f "$spec" ] && [ -r "$spec" ] || return 1
+  _alignment_clean_render "$spec" | cmp -s - "$spec"
+}
+
+# Remove LLM-written selections, answers and preference tags from the spec.
+# Writes only when the content changes; the original survives any failure.
+alignment_clean() { # <file>
+  local spec="$1"
+  local tmp
+
+  alignment_is_clean "$spec" && return 0
+
+  tmp="$(mktemp "$(dirname "$spec")/.alignment-clean.XXXXXX")" || return 1
+  cp -p "$spec" "$tmp" &&
+    _alignment_clean_render "$spec" > "$tmp" &&
+    mv "$tmp" "$spec" || { rm -f "$tmp"; return 1; }
+  return 0
+}
+
+# Return 0 when a write to <written-path> puts the spec under alignment in
+# scope for cleanup. Relative paths are resolved against ROOT.
+alignment_hook_target() { # <written-path>
+  local path="${1:-}"
+
+  [ -n "${SDD_ALIGN_SPEC:-}" ] || return 1
+  [ -n "$path" ] || return 0
+  case "$path" in
+    /*) ;;
+    *) path="$ROOT/$path" ;;
+  esac
+  [ "$path" -ef "$SDD_ALIGN_SPEC" ]
+}

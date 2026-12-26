@@ -21,8 +21,9 @@ driver_claude_available() {
 #   <mode>: edit      → --permission-mode acceptEdits
 #             (when RUN_AGENT_CAPTURE=1, also tees combined stdout/stderr into
 #              $RUN_AGENT_OUTPUT so the caller can keep the agent's report,
-#              e.g. the sdd-refine report in the critique loop; the exit status
-#              is still swallowed, as for a plain edit run)
+#              e.g. the sdd-refine report in the critique loop)
+#             The exit status is swallowed, captured or not, unless
+#             RUN_AGENT_STRICT=1 (set by cmd_align), which returns the CLI's.
 #           full      → --permission-mode bypassPermissions
 #             (when RUN_AGENT_JSON=1, adds --output-format json, keeps the result
 #              in the file $RUN_AGENT_RESULT for the caller, which removes it,
@@ -42,18 +43,24 @@ driver_claude_run_agent() {
   local agent="$1" mode="$2" model="$3" prompt="$4"
   case "$mode" in
     edit)
+      local rc=0
+      # Strict: the subshell traps INT/TERM so it outlives the CLI and passes on
+      # its exit status.
       if [ "${RUN_AGENT_CAPTURE:-0}" = "1" ]; then
         RUN_AGENT_OUTPUT="$(mktemp)"
-        ( cd "$ROOT" && claude -p "$prompt" \
+        ( [ "${RUN_AGENT_STRICT:-0}" != "1" ] || trap : INT TERM
+          cd "$ROOT" && claude -p "$prompt" \
           --model "$model" \
           --settings "$SDD_CLAUDE_SETTINGS" \
-          --permission-mode acceptEdits < /dev/null ) 2>&1 | tee "$RUN_AGENT_OUTPUT" || true
+          --permission-mode acceptEdits < /dev/null ) 2>&1 | tee "$RUN_AGENT_OUTPUT" || rc=$?
       else
-        ( cd "$ROOT" && claude -p "$prompt" \
+        ( [ "${RUN_AGENT_STRICT:-0}" != "1" ] || trap : INT TERM
+          cd "$ROOT" && claude -p "$prompt" \
           --model "$model" \
           --settings "$SDD_CLAUDE_SETTINGS" \
-          --permission-mode acceptEdits < /dev/null ) || true
+          --permission-mode acceptEdits < /dev/null ) || rc=$?
       fi
+      [ "${RUN_AGENT_STRICT:-0}" != "1" ] || return "$rc"
       ;;
     full)
       if [ "${RUN_AGENT_JSON:-0}" = "1" ]; then

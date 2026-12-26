@@ -208,7 +208,14 @@ sddapp/
 └── copilot-plugin/          # Copilot CLI: passed to every run as --plugin-dir
     ├── plugin.json
     └── hooks.json           # preToolUse hook → scripts/lib/copilot-deny-hook.sh
+                             # postToolUse hook → scripts/lib/copilot-align-hook.sh
 ```
+
+setup-user also registers, for both backends, the after-write hook that cleans the spec during
+`sdd align` (see [4. Generate the open questions](#4-generate-the-open-questions--align)):
+Claude Code's `PostToolUse` in `claude-settings.json` and Copilot's `postToolUse` in `hooks.json`.
+**After updating from a kit without this hook, run `./scripts/sdd setup-user` again:** agent
+commands refuse to run until you do.
 
 - **Claude Code:** each entry becomes `Read(<file>)` or `Bash(<command> *)` in
   `sddapp/claude-settings.json`. setup-user rewrites this file whole; edit the list, not this file.
@@ -356,6 +363,8 @@ project-root/
 │       ├── driver-claude.sh       # Claude Code driver
 │       ├── driver-copilot.sh      # Copilot CLI driver
 │       ├── copilot-deny-hook.sh   # Copilot preToolUse hook, run through sddapp/copilot-plugin/
+│       ├── claude-align-hook.sh   # Claude PostToolUse hook: cleans the spec during 'sdd align'
+│       ├── copilot-align-hook.sh  # the same for Copilot (postToolUse)
 │       └── deny-list.default.txt  # first content of sddapp/deny-list.txt
 ├── sddapp/                        # created by `sdd setup-user`, git-ignored (see "7. Your deny list")
 │   ├── deny-list.txt              # yours: fill it in
@@ -449,6 +458,25 @@ and `critique` to `pending`. It does not ask anything in the terminal and does n
 so it runs the same in CI.
 
 **Re-running `align` clears every answer.** Do it only when you want new questions.
+
+**The decisions stay yours.** While `align` runs, a hook cleans the spec after each write of the
+agent. Only the `## Open Decisions (Alignment)` section is changed, and HTML comments in it are left
+alone:
+
+- marked options (`[x]`) are unmarked; the options themselves stay;
+- text after `Other:` and after `**Answer:**` is removed;
+- preference tags are removed from options A–D: `recommended`, `preferred`, `suggested` or `best`,
+  alone inside `( )` or `[ ]`, such as `(Recommended)`.
+
+The cleanup is silent. The file changes on disk, so the agent may have to read it again before its
+next edit. No other `sdd` command cleans your answers, and a `claude` or `copilot` session you open
+by hand is not covered.
+
+After the run `align` checks the section. If anything from the list above is still there although
+the agent succeeded, it prints an error and exits 1. If the agent failed or was interrupted, `align`
+exits with a non-zero code (the agent's own when it failed). In both cases `alignment` stays
+`pending`. A run that fails before writing anything leaves your earlier answers in the file, and the
+check reports them.
 
 ### 5. Answer, then close alignment — `align-resolve`
 
@@ -700,8 +728,9 @@ driver warns when `.github/agents/` is out of date.
 Required before any agent command. Creates `sddapp/deny-list.txt` with the default entries if the
 project has none, and writes what Claude Code and Copilot CLI take from it into `sddapp/`; see
 [7. Your deny list](#7-your-deny-list--setup-user). After the first run, fill in the list and run it
-again; run it again after every later edit, and after moving the project to another folder. A
-second run with the same list changes nothing.
+again; run it again after every later edit, after moving the project to another folder, and after a
+kit update that changes what it generates (such as the `align` cleanup hook). A second run with the
+same list and kit changes nothing.
 
 ## Typical workflow
 
@@ -827,8 +856,9 @@ kit's own files and keeps the three you are expected to own:
 | `.claude/agents/*.md` | kept | the hand-edited single source; agents that are new in the kit are added |
 
 Nothing else under `.github/` (your workflows, for example) is touched, and neither is `sddapp/`:
-your deny list is never replaced. The Copilot hook script lives in `scripts/lib/` and is updated
-with the kit.
+your deny list is never replaced. The hook scripts live in `scripts/lib/` and are updated with the
+kit, but the files that register them are in `sddapp/`: **run `./scripts/sdd setup-user` again after
+updating** to the version with the `align` cleanup hook. Until then agent commands are refused.
 
 Because these three are kept, a kit update that changed them does not reach your project on its
 own. The installer lists every kept file whose kit version differs, with a link to the kit's version
@@ -851,6 +881,9 @@ have not adapted yet. The two flags cannot be combined.
 | `claude: command not found` right after installing the CLI | The installer's directory (usually `~/.local/bin`) is not on `PATH`; add it. See [3. Claude Code CLI](#3-claude-code-cli) |
 | `No agent CLI found: … is not on PATH` + a manual protocol, exit 1 | No `claude`/`copilot` on `PATH`, or `SDD_AGENT` names the one that is missing. The spec is left untouched |
 | `✗ No deny list at sddapp/deny-list.txt` / `✗ The deny list is not applied for Claude Code yet` / `✗ … not applied for Copilot CLI yet, or the project moved` | Run `./scripts/sdd setup-user` (required), fill in `sddapp/deny-list.txt`, and run it again. After moving the project to another folder, run it again. See [7. Your deny list](#7-your-deny-list--setup-user) |
+| `✗ The deny list is not applied … or its settings are out of date` / `… or the project moved` right after a kit update | `sddapp/` was generated before the `align` cleanup hook. Run `./scripts/sdd setup-user` |
+| `✗ Claude align hook is missing` (or `not executable`) / `✗ Copilot align hook is missing` | The kit's hook script is incomplete. Update or reinstall the kit, then run `./scripts/sdd setup-user` |
+| `✗ Selections, answers or preference tags remain in the Alignment section, or the spec cannot be read` | The cleanup failed or did not run. Clear them by hand or run `sdd align` again (which replaces the questions) |
 | Copilot: `Permission to run this tool was denied due to the following rules: 'read(**/secrets.properties)' …` | The `read(**/…)` flags of SDD 0.3 and earlier; Copilot CLI has no such rule kind and refused ordinary reads. Update the kit (`./scripts/sdd self-update`) and run `./scripts/sdd setup-user` |
 | Copilot: `Blocked by the SDD deny list (<entry>)` on a call that should pass | The call's arguments name a listed file, e.g. a shell command that writes `.env` into `.gitignore`. Without `jq` on `PATH` the hook also scans file contents being written. Narrow the entry in your list, or do that step yourself |
 | `Ignoring N permissions.allow entries … this workspace has not been trusted` | The project folder was never trusted interactively. Run `claude` once inside it and accept the prompt; the commands still work meanwhile |
@@ -888,6 +921,10 @@ have not adapted yet. The two flags cannot be combined.
 From the Copilot support change (spec 002): `align` exits 1 when no agent CLI is found (it used to
 exit 0) and leaves the spec untouched; `verify` leaves the front matter untouched when the CLI fails
 before producing output, but still writes `verify: failed` when it ran and printed no verdict.
+
+From the `align` cleanup (spec 009): `align` removes any selection, answer or preference tag the
+agent writes, and exits non-zero when the agent fails or leftovers remain. Run
+`./scripts/sdd setup-user` again after updating.
 
 ## When to use which spec type
 

@@ -141,6 +141,7 @@ driver_copilot_warn_drift() {
 #             (when RUN_AGENT_CAPTURE=1, adds `-s --log-level none` and tees
 #              combined stdout/stderr into $RUN_AGENT_OUTPUT, same contract as
 #              driver-claude.sh's captured edit branch)
+#             The exit status is swallowed unless RUN_AGENT_STRICT=1, as there.
 #           full      → --allow-tool 'read,search,edit,write,shell' (the
 #             `implement` path; D4 — an explicit list, never --allow-all-tools)
 #           readonly  → --allow-tool 'read,search' --deny-tool 'write,shell'
@@ -174,13 +175,19 @@ driver_copilot_run_agent() {
 
   case "$mode" in
     edit)
+      local rc=0
+      # Strict: the subshell traps INT/TERM so it outlives the CLI and passes on
+      # its exit status.
       if [ "${RUN_AGENT_CAPTURE:-0}" = "1" ]; then
         cmd+=(-s --log-level none)
         RUN_AGENT_OUTPUT="$(mktemp)"
-        ( cd "$ROOT" && "${cmd[@]}" < /dev/null ) 2>&1 | tee "$RUN_AGENT_OUTPUT" || true
+        ( [ "${RUN_AGENT_STRICT:-0}" != "1" ] || trap : INT TERM
+          cd "$ROOT" && "${cmd[@]}" < /dev/null ) 2>&1 | tee "$RUN_AGENT_OUTPUT" || rc=$?
       else
-        ( cd "$ROOT" && "${cmd[@]}" < /dev/null ) || true
+        ( [ "${RUN_AGENT_STRICT:-0}" != "1" ] || trap : INT TERM
+          cd "$ROOT" && "${cmd[@]}" < /dev/null ) || rc=$?
       fi
+      [ "${RUN_AGENT_STRICT:-0}" != "1" ] || return "$rc"
       ;;
     full)
       ( cd "$ROOT" && "${cmd[@]}" < /dev/null ) || true
