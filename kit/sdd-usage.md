@@ -135,9 +135,9 @@ plan exposes it.
 |-------|----------|
 | `claude` | Uses `claude`; if it is not on `PATH`, prints an error and exits 1 |
 | `copilot` | Uses `copilot`; if it is not on `PATH`, prints an error and exits 1 |
-| `auto` (**default**) | Uses `copilot` if it is on `PATH`, otherwise `claude` |
+| `auto` (**default**) | Uses `claude` if it is on `PATH`, otherwise `copilot` |
 
-With both CLIs installed, `auto` picks **Copilot**. Because every Copilot role currently runs on model `auto`, pin the backend whenever the per-role model table matters — `SDD_AGENT=claude` per command, or `export SDD_AGENT=claude` once in your shell profile.
+With both CLIs installed, `auto` picks **Claude**. To use Copilot instead, set `SDD_AGENT=copilot` per command, or `export SDD_AGENT=copilot` once in your shell profile; every Copilot role currently runs on model `auto`, so the per-role model table does not apply there.
 Selection checks only whether the binary is on `PATH`; there is no fallback to the other backend on
 an authentication or quota error, so it is always clear which model wrote the spec. When no CLI is
 found, the command prints a manual fallback protocol and exits 1, pointing at this guide
@@ -535,10 +535,12 @@ reviewer's own `VERDICT` line disagrees, the loop warns and records its own.
 moves the previous run's reports into `critique/run-<timestamp>/` and repoints the old rows.
 
 **Model families.** ARIS recommends a reviewer from a different model family than the executor. The
-defaults are both Claude models (reviewer `opus`, executor `sonnet`), so the loop prints a
-same-family warning on every run; that is expected and does not fail the run. On the Claude backend,
-`--model` accepts only Claude models: `SDD_MODEL_CRITIQUE=gpt-4o` fails before the first review and
-leaves `critique: failed`. On the Copilot backend every role currently runs on `auto`.
+defaults on the Claude backend are both Claude models (reviewer `opus`, executor `sonnet`), so the
+loop prints a one-line same-family note on every default run; that is expected and does not fail the
+run. On the Claude backend, `--model` accepts only Claude models: `SDD_MODEL_CRITIQUE=gpt-4o` fails
+before the first review and leaves `critique: failed`. On the Copilot backend every role currently
+runs on `auto`, which prints nothing; if you pin both roles to the same family there, the warning
+also suggests setting `SDD_MODEL_CRITIQUE` to another one.
 
 **Tunables:**
 
@@ -880,6 +882,8 @@ have not adapted yet. The two flags cannot be combined.
    session, and ended the loop.
 4. **`fix-ktlint`** exits 1 when Gradle fails without reporting any violation, instead of printing
    "No ktlint violations found".
+5. **Claude is the default backend.** With both CLIs installed, `auto` now picks Claude (it used to
+   pick Copilot); set `SDD_AGENT=copilot` to keep the previous behaviour.
 
 From the Copilot support change (spec 002): `align` exits 1 when no agent CLI is found (it used to
 exit 0) and leaves the spec untouched; `verify` leaves the front matter untouched when the CLI fails

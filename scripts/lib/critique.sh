@@ -98,7 +98,7 @@ critique_model_family() { # <model>
 # Warns — never fails — when reviewer and executor land in the same family.
 # ARIS treats cross-family pairing as the recommended configuration, not a hard
 # system constraint, and so does this.
-critique_warn_same_family() { # <reviewer-model> <executor-model>
+critique_warn_same_family() { # <reviewer-model> <executor-model> <backend>
   local rf ef
   rf="$(critique_model_family "$1")"
   ef="$(critique_model_family "$2")"
@@ -106,6 +106,8 @@ critique_warn_same_family() { # <reviewer-model> <executor-model>
   [ "$ef" = "unknown" ] && return 0
   [ "$rf" != "$ef" ] && return 0
   echo "  ⚠ reviewer and executor are both '$rf' models — correlated blind spots are more likely." >&2
+  # The Claude CLI only takes Claude models, so the suggestion below cannot work there.
+  [ "$3" = "claude" ] && return 0
   echo "    ARIS's recommended configuration pairs different families. Set e.g.:" >&2
   echo "      SDD_MODEL_CRITIQUE=<a model from another family> ./scripts/sdd critique <spec>" >&2
 }
@@ -408,7 +410,7 @@ cmd_critique() {
   echo "    context  : $context           scope: $scope"
   echo "    exit gate: reviewer rubric$([ "${SDD_CRITIQUE_VERIFY:-1}" = "1" ] && echo " + sdd-verify PASS" || echo " only (SDD_CRITIQUE_VERIFY=0)")"
   [ -n "${CRITIQUE_ARCHIVED:-}" ] && echo "    archive  : earlier run's reports → $CRITIQUE_ARCHIVED"
-  critique_warn_same_family "$review_model" "$exec_model"
+  critique_warn_same_family "$review_model" "$exec_model" "$backend"
   echo
 
   local round=1 score="" critical="" major="" needs_user="" verdict="" outcome="max_rounds" last_score=0
