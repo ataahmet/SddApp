@@ -31,6 +31,9 @@ jobs:
           fi
           echo "KIT_VERSION=$v" >> "$GITHUB_ENV"
 
+      - name: Test agent backend selection
+        run: bash scripts/tests/test-agent-backend.sh
+
       - name: Build the kit
         run: bash scripts/sdd-release --version "$KIT_VERSION" --out dist
 

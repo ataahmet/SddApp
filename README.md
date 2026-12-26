@@ -35,6 +35,8 @@ Maintainers: [RELEASING.md](RELEASING.md).
 
 SDD is not locked to a single AI provider. The SDD_AGENT environment variable lets you choose your backend per command, and sdd sync-agents keeps agent definitions in sync across both platforms. Teams can run different specs with different agents in parallel — one agent per spec, ensuring consistency.
 
+Claude is the default backend when `claude` is installed; Copilot is used otherwise. To select Copilot explicitly, set `SDD_AGENT=copilot`.
+
 # 📱 Android-first, but not platform-bound.
 
 While the current implementation is built on top of the Android ecosystem, the core of SDD — the spec lifecycle, AI agent discipline, shell-based CLI tools, and template structure — is entirely platform-agnostic. Since spec templates, git integration, and lifecycle management all operate through the terminal, an iOS adaptation (Xcode / Swift / SwiftUI) is on our roadmap. The goal is to turn SDD into a platform-independent standard for mobile development.

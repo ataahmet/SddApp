@@ -20,7 +20,7 @@ source "$ROOT/scripts/lib/critique.sh"
 source "$ROOT/scripts/lib/alignment.sh"
 
 # Agent backend selection: claude | copilot | auto (default). `auto` resolves by
-# binary presence only — copilot first, then claude (see resolve_agent_backend) —
+# binary presence only — claude first, then copilot (see resolve_agent_backend) —
 # with no runtime fallback on auth/quota failure (D6). Pin SDD_AGENT when the
 # per-role model table matters: every Copilot role currently runs on 'auto'.
 # See specs/refactors/002-copilot-cli-agent-support/spec.md.
@@ -394,10 +394,10 @@ resolve_agent_backend() {
       backend="copilot"
       ;;
     auto)
-      if driver_copilot_available; then
-        backend="copilot"
-      elif driver_claude_available; then
+      if driver_claude_available; then
         backend="claude"
+      elif driver_copilot_available; then
+        backend="copilot"
       else
         agent_not_found_message "auto"
         return 1
